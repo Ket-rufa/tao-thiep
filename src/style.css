@@ -1,0 +1,109 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html,
+  body {
+    margin: 0;
+    padding: 0;
+    width: 100%;
+    height: 100dvh;
+    overflow: hidden;
+    background-color: #051410;
+    color: #fdf8ee;
+    font-family: 'Plus Jakarta Sans', system-ui, sans-serif;
+  }
+}
+
+/* Chữ ánh vàng champagne sang trọng như ép kim */
+.text-gold-foil {
+  background: linear-gradient(
+    135deg,
+    #fff7e2 0%,
+    #f6d365 32%,
+    #e5c17b 62%,
+    #fff0c2 100%
+  );
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+/* Bề mặt nhung đỏ trầm với vân mịn và ánh sáng cạnh */
+.velvet-surface {
+  background:
+    radial-gradient(circle at 25% 20%, rgba(255, 190, 190, 0.14), transparent 55%),
+    radial-gradient(circle at 80% 85%, rgba(0, 0, 0, 0.42), transparent 60%),
+    linear-gradient(145deg, #9a232a 0%, #8b1e24 46%, #5c1015 100%);
+}
+
+.velvet-flap-surface {
+  background:
+    radial-gradient(circle at 50% 25%, rgba(255, 205, 195, 0.16), transparent 60%),
+    linear-gradient(175deg, #a1262d 0%, #8b1e24 55%, #651217 100%);
+}
+
+/* Hiệu ứng kính mờ ánh vàng champagne */
+.glass-card {
+  background: linear-gradient(
+    145deg,
+    rgba(255, 255, 255, 0.11) 0%,
+    rgba(229, 193, 123, 0.08) 45%,
+    rgba(11, 31, 26, 0.52) 100%
+  );
+  backdrop-filter: blur(22px);
+  -webkit-backdrop-filter: blur(22px);
+  box-shadow:
+    0 24px 64px rgba(0, 0, 0, 0.55),
+    inset 0 1px 0 rgba(253, 248, 238, 0.28),
+    inset 0 0 36px rgba(229, 193, 123, 0.08);
+}
+
+/* Thiết lập 3D cho phong bì */
+.perspective-stage {
+  perspective: 1600px;
+}
+
+.preserve-3d {
+  transform-style: preserve-3d;
+}
+
+.backface-hidden {
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+}
+
+/* Sóng sáng lướt nhẹ trên con dấu sáp và nút */
+@keyframes shimmerSweep {
+  0% {
+    transform: translateX(-140%) skewX(-18deg);
+  }
+  100% {
+    transform: translateX(220%) skewX(-18deg);
+  }
+}
+
+.shimmer-sweep::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  width: 45%;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(255, 248, 225, 0.35) 50%,
+    transparent 100%
+  );
+  animation: shimmerSweep 4.2s ease-in-out infinite;
+  pointer-events: none;
+}
+
+/* Ẩn thanh cuộn nhưng vẫn cho phép cuộn mượt trên màn hình nhỏ */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
