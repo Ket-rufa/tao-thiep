@@ -1518,6 +1518,10 @@ const SHARE_DEFAULTS = {
 }
 
 const generatedShareUrl = ref('')
+const shortenedUrl = ref('')
+const isShortening = ref(false)
+const shortenError = ref('')
+const displayedShareUrl = computed(() => shortenedUrl.value || generatedShareUrl.value)
 let shareEncodeSeq = 0
 
 function getCurrentShareSource() {
@@ -1556,7 +1560,12 @@ async function refreshGeneratedShareUrl() {
   if (encoded) {
     url.searchParams.set('d', encoded)
   }
-  generatedShareUrl.value = url.toString()
+  const nextUrl = url.toString()
+  if (nextUrl !== generatedShareUrl.value) {
+    shortenedUrl.value = ''
+    shortenError.value = ''
+  }
+  generatedShareUrl.value = nextUrl
 }
 
 watch(
@@ -1579,16 +1588,12 @@ const hasLocalUploadedPhotos = computed(() =>
   )
 )
 
-async function copyShareLink() {
-  if (!generatedShareUrl.value) {
-    await refreshGeneratedShareUrl()
-  }
-  const shareUrl = generatedShareUrl.value
+async function writeTextToClipboard(text) {
   try {
-    await navigator.clipboard.writeText(shareUrl)
+    await navigator.clipboard.writeText(text)
   } catch {
     const ta = document.createElement('textarea')
-    ta.value = shareUrl
+    ta.value = text
     ta.style.position = 'fixed'
     ta.style.opacity = '0'
     document.body.appendChild(ta)
@@ -1596,10 +1601,72 @@ async function copyShareLink() {
     document.execCommand('copy')
     document.body.removeChild(ta)
   }
+}
+
+async function copyShareLink(useRawUrl = false) {
+  if (!generatedShareUrl.value) {
+    await refreshGeneratedShareUrl()
+  }
+  const shareUrl = useRawUrl ? generatedShareUrl.value : displayedShareUrl.value
+  await writeTextToClipboard(shareUrl)
   copiedLink.value = true
   scheduleTimer(() => {
     copiedLink.value = false
   }, 2200)
+}
+
+async function shortenAndCopyShareLink() {
+  if (!generatedShareUrl.value) {
+    await refreshGeneratedShareUrl()
+  }
+  if (shortenedUrl.value) {
+    await writeTextToClipboard(shortenedUrl.value)
+    copiedLink.value = true
+    scheduleTimer(() => {
+      copiedLink.value = false
+    }, 2200)
+    return
+  }
+
+  shortenError.value = ''
+  const targetUrl = generatedShareUrl.value
+  try {
+    const parsed = new URL(targetUrl)
+    if (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1') {
+      shortenError.value =
+        lang.value === 'vi'
+          ? 'Link localhost không rút gọn qua is.gd được — hãy dùng trên https://tao-thiep.vercel.app nhé.'
+          : 'Localhost links cannot be shortened — please use https://tao-thiep.vercel.app.'
+      return
+    }
+  } catch {
+    // Tiếp tục thử gọi is.gd
+  }
+
+  isShortening.value = true
+  try {
+    const api = `https://is.gd/create.php?format=json&url=${encodeURIComponent(targetUrl)}`
+    const res = await fetch(api)
+    const data = await res.json()
+    if (!res.ok || !data?.shorturl) {
+      throw new Error(data?.errormessage || 'shorten_failed')
+    }
+    if (generatedShareUrl.value === targetUrl) {
+      shortenedUrl.value = data.shorturl
+      await writeTextToClipboard(data.shorturl)
+      copiedLink.value = true
+      scheduleTimer(() => {
+        copiedLink.value = false
+      }, 2400)
+    }
+  } catch {
+    shortenError.value =
+      lang.value === 'vi'
+        ? 'Không kết nối được is.gd lúc này — bạn vẫn có thể bấm "Sao chép link gốc" bên dưới.'
+        : 'Could not reach is.gd right now — you can still copy the direct link below.'
+  } finally {
+    isShortening.value = false
+  }
 }
 
 function saveDraftToStorage() {
@@ -2263,7 +2330,7 @@ onUnmounted(() => {
               </button>
               <button
                 type="button"
-                @click="copyShareLink"
+                @click="copyShareLink(false)"
                 class="letter-menu-item w-full text-left px-3.5 py-2.5 rounded-xl text-xs font-medium transition"
               >
                 {{ uiText.copyShare }}
@@ -3038,18 +3105,59 @@ onUnmounted(() => {
 
               <div class="space-y-2">
                 <textarea
-                  :value="generatedShareUrl"
+                  :value="displayedShareUrl"
                   readonly
                   rows="3"
                   class="letter-input w-full rounded-2xl px-3 py-2.5 text-[11px] leading-relaxed outline-none resize-none select-all"
                 />
-                <button
-                  type="button"
-                  @click="copyShareLink"
-                  class="letter-primary-pill w-full py-2.5 rounded-full text-xs font-semibold transition hover:scale-[1.01] active:scale-95"
+                <div class="flex flex-col sm:flex-row gap-2">
+                  <button
+                    type="button"
+                    :disabled="isShortening"
+                    @click="shortenAndCopyShareLink"
+                    class="letter-primary-pill flex-1 py-2.5 px-4 rounded-full text-xs font-semibold transition hover:scale-[1.01] active:scale-95 disabled:opacity-60"
+                  >
+                    {{
+                      isShortening
+                        ? lang === 'vi'
+                          ? 'Đang rút gọn...'
+                          : 'Shortening...'
+                        : shortenedUrl
+                          ? copiedLink
+                            ? lang === 'vi'
+                              ? 'Đã rút gọn & sao chép!'
+                              : 'Shortened & copied!'
+                            : lang === 'vi'
+                              ? 'Sao chép link ngắn'
+                              : 'Copy short link'
+                          : lang === 'vi'
+                            ? 'Rút gọn & sao chép (~20 ký tự)'
+                            : 'Shorten & copy (~20 chars)'
+                    }}
+                  </button>
+                  <button
+                    type="button"
+                    @click="copyShareLink(true)"
+                    class="letter-pill py-2.5 px-3.5 rounded-full text-[11px] font-medium whitespace-nowrap transition hover:scale-[1.01] active:scale-95"
+                  >
+                    {{
+                      copiedLink && !shortenedUrl
+                        ? lang === 'vi'
+                          ? 'Đã sao chép!'
+                          : 'Copied!'
+                        : lang === 'vi'
+                          ? 'Sao chép link gốc'
+                          : 'Copy direct link'
+                    }}
+                  </button>
+                </div>
+                <p
+                  v-if="shortenError"
+                  class="text-[11px] leading-relaxed bg-amber-500/12 border border-amber-500/30 rounded-xl px-3 py-2"
+                  :class="themeMode === 'christmas' ? 'text-amber-200' : 'text-amber-900'"
                 >
-                  {{ uiText.copyShare }}
-                </button>
+                  {{ shortenError }}
+                </p>
               </div>
 
               <p
