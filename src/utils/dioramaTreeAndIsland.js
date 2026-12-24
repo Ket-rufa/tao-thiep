@@ -195,10 +195,10 @@ export function createCandyStripeTexture() {
   c.width = 128
   c.height = 128
   const ctx = c.getContext('2d')
-  ctx.fillStyle = '#F2E8D5'
+  ctx.fillStyle = '#F7EFE0'
   ctx.fillRect(0, 0, 128, 128)
   for (let i = -128; i < 256; i += 32) {
-    ctx.fillStyle = '#9A141C'
+    ctx.fillStyle = '#C91622'
     ctx.beginPath()
     ctx.moveTo(i, 0)
     ctx.lineTo(i + 14, 0)
@@ -1001,30 +1001,40 @@ export function buildHyperDetailedTree(glowTexture) {
 
   // 3. Vật liệu cho quả châu, móc/dây treo, chuông vàng và kẹo gậy
   const redGlassMat = new THREE.MeshPhysicalMaterial({
-    color: 0x9c131c,
-    metalness: 0.76,
-    roughness: 0.14,
+    color: 0xdc1f2b,
+    metalness: 0.34,
+    roughness: 0.12,
     clearcoat: 1.0,
-    clearcoatRoughness: 0.06,
+    clearcoatRoughness: 0.05,
+    envMapIntensity: 1.35,
+    emissive: 0x8f0d18,
+    emissiveIntensity: 0.42,
   })
   const goldGlassMat = new THREE.MeshPhysicalMaterial({
-    color: 0xd9b162,
-    metalness: 0.88,
-    roughness: 0.24,
-    clearcoat: 0.92,
-    clearcoatRoughness: 0.09,
+    color: 0xf2c96b,
+    metalness: 0.72,
+    roughness: 0.2,
+    clearcoat: 0.95,
+    clearcoatRoughness: 0.08,
+    envMapIntensity: 1.35,
+    emissive: 0x523406,
+    emissiveIntensity: 0.24,
   })
   const pearlGlassMat = new THREE.MeshPhysicalMaterial({
-    color: 0xede2cd,
-    metalness: 0.18,
-    roughness: 0.32,
-    clearcoat: 0.8,
-    clearcoatRoughness: 0.14,
+    color: 0xf7efe0,
+    metalness: 0.12,
+    roughness: 0.24,
+    clearcoat: 0.85,
+    clearcoatRoughness: 0.12,
+    emissive: 0x2a2016,
+    emissiveIntensity: 0.16,
   })
   const goldCapMat = new THREE.MeshStandardMaterial({
-    color: 0xe9c46a,
-    metalness: 0.92,
-    roughness: 0.22,
+    color: 0xf0c96e,
+    metalness: 0.85,
+    roughness: 0.2,
+    emissive: 0x3b2604,
+    emissiveIntensity: 0.16,
   })
   const darkGoldWireMat = new THREE.MeshStandardMaterial({
     color: 0xa68232,
@@ -1032,11 +1042,12 @@ export function buildHyperDetailedTree(glowTexture) {
     roughness: 0.32,
   })
 
-  const baubleGeo = new THREE.SphereGeometry(0.056, 20, 16)
-  const capGeo = new THREE.CylinderGeometry(0.015, 0.02, 0.018, 12)
-  const loopGeo = new THREE.TorusGeometry(0.01, 0.0026, 6, 12)
+  const baubleGeo = new THREE.SphereGeometry(0.066, 20, 16)
+  const capGeo = new THREE.CylinderGeometry(0.017, 0.022, 0.02, 12)
+  const loopGeo = new THREE.TorusGeometry(0.011, 0.0028, 6, 12)
   const wireBaseGeo = new THREE.CylinderGeometry(0.003, 0.003, 1, 6)
-  const baubleMats = [redGlassMat, goldGlassMat, pearlGlassMat]
+  // Tăng tỷ lệ quả châu đỏ ruby (1/2 đỏ, 1/4 vàng, 1/4 trắng ngọc) để sắc đỏ nổi bật đều trên tán cây
+  const baubleMats = [redGlassMat, goldGlassMat, redGlassMat, pearlGlassMat]
 
   // Giữ điểm neo ngay sát chóp ngoài nhánh lá (chỉ dịch nhẹ 0.004–0.014 để không chìm vào trong tán)
   const getNestedAnchor = (anchor, inset) => {
@@ -1092,10 +1103,10 @@ export function buildHyperDetailedTree(glowTexture) {
       bWrap.rotation.z = -side * 0.28
       pair.add(bWrap)
     })
-    const bowDot = new THREE.Mesh(new THREE.SphereGeometry(0.02, 10, 10), redGlassMat)
-    bowDot.position.set(0, 0.056, 0.01)
+    const bowDot = new THREE.Mesh(new THREE.SphereGeometry(0.024, 10, 10), redGlassMat)
+    bowDot.position.set(0, 0.056, 0.012)
     pair.add(bowDot)
-    pair.scale.setScalar(0.84)
+    pair.scale.setScalar(0.94)
     pivotGroup.add(pair)
     treeGroup.add(pivotGroup)
     bellsPlaced++
@@ -1113,8 +1124,10 @@ export function buildHyperDetailedTree(glowTexture) {
   const candyGeo = new THREE.TubeGeometry(candyPath, 32, 0.016, 12, false)
   const candyMat = new THREE.MeshPhysicalMaterial({
     map: createCandyStripeTexture(),
-    roughness: 0.18,
-    clearcoat: 0.9,
+    roughness: 0.16,
+    clearcoat: 0.95,
+    emissive: 0x2e080c,
+    emissiveIntensity: 0.18,
   })
   const caneCandidates = pickDistributedIndices((a) => a.t >= 0.14 && a.t <= 0.78)
   let canesPlaced = 0
@@ -1139,19 +1152,19 @@ export function buildHyperDetailedTree(glowTexture) {
     canesPlaced++
   }
 
-  // 6. Tối đa 32 quả châu thủy tinh 3 chất liệu (đỏ ruby, vàng ấm, trắng ngọc) treo lộ rõ ngay đầu cành ngoài
+  // 6. Tối đa 38 quả châu thủy tinh 3 chất liệu (ưu tiên đỏ ruby, xen vàng ấm & trắng ngọc) treo lộ rõ ngay đầu cành ngoài
   const baubleCandidates = pickDistributedIndices((a) => a.t >= 0.08 && a.t <= 0.85)
   let baublesPlaced = 0
-  for (let c = 0; c < baubleCandidates.length && baublesPlaced < 32; c++) {
+  for (let c = 0; c < baubleCandidates.length && baublesPlaced < 38; c++) {
     const i = baubleCandidates[c]
     const a = shuffledAnchors[i]
-    const scale = (0.82 + (baublesPlaced % 3) * 0.12) * (1 - a.t * 0.14)
-    const radius = 0.056 * scale
-    const wireLen = 0.052 + (baublesPlaced % 3) * 0.02
-    const inset = 0.006 + (baublesPlaced % 3) * 0.004
+    const scale = (0.84 + (baublesPlaced % 3) * 0.11) * (1 - a.t * 0.12)
+    const radius = 0.066 * scale
+    const wireLen = 0.05 + (baublesPlaced % 3) * 0.018
+    const inset = 0.002 + (baublesPlaced % 3) * 0.002
     const anchorPos = getNestedAnchor(a, inset)
     const bodyCenter = new THREE.Vector3(anchorPos.x, anchorPos.y - wireLen - radius - 0.006, anchorPos.z)
-    if (!tryReserveAnchor(i, anchorPos, bodyCenter, radius, 0.12, 0.09)) continue
+    if (!tryReserveAnchor(i, anchorPos, bodyCenter, radius, 0.12, 0.075)) continue
 
     const pivotGroup = new THREE.Group()
     pivotGroup.position.copy(anchorPos)
@@ -1203,30 +1216,32 @@ export function buildHyperDetailedTree(glowTexture) {
     treeGroup.add(coneInst)
   }
 
-  // 8. Tối đa 24 chùm quả mọng đỏ mùa đông (InstancedMesh) gài trên cành thật tránh ruy-băng
-  const berryGeo = new THREE.SphereGeometry(0.016, 8, 8)
+  // 8. Tối đa 34 chùm quả mọng đỏ mùa đông (InstancedMesh) gài lộ rõ sát mép cành thật tránh ruy-băng
+  const berryGeo = new THREE.SphereGeometry(0.02, 8, 8)
   const berryMat = new THREE.MeshPhysicalMaterial({
-    color: 0xa8141e,
-    roughness: 0.2,
-    metalness: 0.05,
-    clearcoat: 0.9,
+    color: 0xd91c28,
+    roughness: 0.18,
+    metalness: 0.08,
+    clearcoat: 0.95,
+    emissive: 0x700a14,
+    emissiveIntensity: 0.36,
   })
   const berryPositions = []
   let clustersPlaced = 0
-  for (let i = 0; i < shuffledAnchors.length && clustersPlaced < 24; i++) {
+  for (let i = 0; i < shuffledAnchors.length && clustersPlaced < 34; i++) {
     const a = shuffledAnchors[i]
-    if (a.t < 0.1 || a.t > 0.82) continue
-    const cPos = getNestedAnchor(a, 0.045)
+    if (a.t < 0.1 || a.t > 0.84) continue
+    const cPos = getNestedAnchor(a, 0.018)
     if (minDistanceToRibbon(cPos) < ribbonHalfWidth + 0.065) continue
     if (usedAnchorSet.has(i)) continue
     usedAnchorSet.add(i)
     for (let k = 0; k < 3; k++) {
       const ka = a.angle + (k * Math.PI * 2) / 3
       berryPositions.push({
-        x: cPos.x + Math.cos(ka) * 0.018,
-        y: cPos.y + (k === 0 ? 0.014 : -0.008),
-        z: cPos.z + Math.sin(ka) * 0.018,
-        scale: 0.85 + k * 0.1,
+        x: cPos.x + Math.cos(ka) * 0.022,
+        y: cPos.y + (k === 0 ? 0.016 : -0.009),
+        z: cPos.z + Math.sin(ka) * 0.022,
+        scale: 0.88 + k * 0.1,
       })
     }
     clustersPlaced++
@@ -1244,10 +1259,10 @@ export function buildHyperDetailedTree(glowTexture) {
     treeGroup.add(berryInst)
   }
 
-  // 9. Hệ thống 72 bóng đèn tiên nhỏ ấm áp (bán kính ~0.02, emissiveIntensity 1.25)
+  // 9. Hệ thống 72 bóng đèn tiên nhỏ ấm áp (xen 1/4 bóng đỏ ruby để tạo điểm nhấn ấm giữa tán lá)
   const fairyLights = []
-  const bulbGeo = new THREE.SphereGeometry(0.02, 10, 8)
-  const innerBulbGeo = new THREE.SphereGeometry(0.02, 8, 8)
+  const bulbGeo = new THREE.SphereGeometry(0.021, 10, 8)
+  const innerBulbGeo = new THREE.SphereGeometry(0.021, 8, 8)
 
   const innerCount = 24
   for (let i = 0; i < innerCount; i++) {
@@ -1255,13 +1270,14 @@ export function buildHyperDetailedTree(glowTexture) {
     const angle = i * 2.39996 + 1.2
     const y = treeBottomY + 0.1 + t * (treeHeight - 0.2)
     const r = outerEnvelopeR(t) * (0.78 + (i % 3) * 0.04)
+    const isRedBulb = i % 4 === 1
 
     const mat = new THREE.MeshStandardMaterial({
-      color: 0xffc66e,
-      emissive: 0xffa83e,
-      emissiveIntensity: 1.2,
+      color: isRedBulb ? 0xff5e6c : 0xffc66e,
+      emissive: isRedBulb ? 0xe61e32 : 0xffa83e,
+      emissiveIntensity: isRedBulb ? 1.15 : 1.2,
       toneMapped: false,
-      roughness: 0.24,
+      roughness: 0.22,
     })
     const bulb = new THREE.Mesh(innerBulbGeo, mat)
     bulb.position.set(Math.cos(angle) * r, y, Math.sin(angle) * r)
@@ -1271,7 +1287,7 @@ export function buildHyperDetailedTree(glowTexture) {
       mat,
       phase: Math.random() * Math.PI * 2,
       speed: 1.3 + Math.random() * 1.4,
-      baseIntensity: 1.18,
+      baseIntensity: isRedBulb ? 1.14 : 1.18,
     })
   }
 
@@ -1280,12 +1296,13 @@ export function buildHyperDetailedTree(glowTexture) {
     const t = i / (outerLightCount - 1)
     const angle = i * 2.39996 + 0.45
     const y = treeBottomY + 0.1 + t * (treeHeight - 0.16)
-    const r = outerEnvelopeR(t) + 0.004 + (i % 3) * 0.008
+    const r = outerEnvelopeR(t) + 0.005 + (i % 3) * 0.008
+    const isRedBulb = i % 4 === 2
 
     const mat = new THREE.MeshStandardMaterial({
-      color: 0xffe4a3,
-      emissive: 0xffc663,
-      emissiveIntensity: 1.25,
+      color: isRedBulb ? 0xff6b78 : 0xffe4a3,
+      emissive: isRedBulb ? 0xe82034 : 0xffc663,
+      emissiveIntensity: isRedBulb ? 1.18 : 1.25,
       toneMapped: false,
       roughness: 0.2,
     })
@@ -1297,7 +1314,7 @@ export function buildHyperDetailedTree(glowTexture) {
       mat,
       phase: Math.random() * Math.PI * 2,
       speed: 1.8 + Math.random() * 2.1,
-      baseIntensity: 1.25,
+      baseIntensity: isRedBulb ? 1.16 : 1.25,
     })
   }
 

@@ -337,13 +337,13 @@ export function buildDioramaSanta() {
   const baseY = getSnowHeight(sx, sz)
   group.position.set(sx, baseY + 0.015, sz)
   group.rotation.y = -0.22
-  group.scale.setScalar(1.08)
+  group.scale.setScalar(0.8)
 
   return {
     group,
     baseY: baseY + 0.015,
     baseRotY: -0.22,
-    baseScale: 1.08,
+    baseScale: 0.8,
     leftArm,
     rightArm,
     leftLeg,
@@ -668,12 +668,116 @@ export function buildDioramaSnowman(snowMaps) {
 }
 
 /**
- * Hệ thống tuyết rơi 3D đa tầng (bokeh tròn mềm), bụi sao vàng bay lên và hiệu ứng bùng nổ 3D
+ * Vẽ texture bông tuyết tinh thể 6 cánh sắc nét trên Canvas (2 kiểu nhánh tinh thể khác nhau)
+ */
+function createSnowflakeCrystalTexture(variant = 0) {
+  const size = 128
+  const canvas = document.createElement('canvas')
+  canvas.width = size
+  canvas.height = size
+  const ctx = canvas.getContext('2d')
+  const cx = size / 2
+  const cy = size / 2
+
+  ctx.clearRect(0, 0, size, size)
+
+  // Hào quang lạnh dịu bao quanh tâm bông tuyết
+  const aura = ctx.createRadialGradient(cx, cy, 2, cx, cy, size * 0.46)
+  aura.addColorStop(0, 'rgba(255, 255, 255, 0.55)')
+  aura.addColorStop(0.45, 'rgba(220, 238, 252, 0.16)')
+  aura.addColorStop(1, 'rgba(220, 238, 252, 0)')
+  ctx.fillStyle = aura
+  ctx.fillRect(0, 0, size, size)
+
+  ctx.save()
+  ctx.translate(cx, cy)
+  ctx.strokeStyle = 'rgba(248, 252, 255, 0.96)'
+  ctx.fillStyle = 'rgba(248, 252, 255, 0.92)'
+  ctx.lineCap = 'round'
+  ctx.lineJoin = 'round'
+
+  const armLen = size * 0.41
+  for (let i = 0; i < 6; i++) {
+    ctx.save()
+    ctx.rotate((i * Math.PI) / 3)
+
+    // Trục chính của 1 trong 6 nhánh bông tuyết
+    ctx.lineWidth = variant === 0 ? 3.2 : 2.8
+    ctx.beginPath()
+    ctx.moveTo(0, 0)
+    ctx.lineTo(0, -armLen)
+    ctx.stroke()
+
+    if (variant === 0) {
+      // Kiểu 1: Bông tuyết nhánh xương cá (dendrite) cổ điển với 3 cặp nhánh phụ
+      const branches = [
+        { y: -armLen * 0.36, len: armLen * 0.28, w: 2.3 },
+        { y: -armLen * 0.62, len: armLen * 0.24, w: 2.0 },
+        { y: -armLen * 0.82, len: armLen * 0.15, w: 1.7 },
+      ]
+      branches.forEach((b) => {
+        ctx.lineWidth = b.w
+        ctx.beginPath()
+        ctx.moveTo(0, b.y)
+        ctx.lineTo(-b.len * 0.72, b.y - b.len * 0.72)
+        ctx.moveTo(0, b.y)
+        ctx.lineTo(b.len * 0.72, b.y - b.len * 0.72)
+        ctx.stroke()
+      })
+    } else {
+      // Kiểu 2: Bông tuyết tinh thể hình thoi + đầu sao
+      ctx.lineWidth = 2.1
+      ctx.beginPath()
+      ctx.moveTo(0, -armLen * 0.42)
+      ctx.lineTo(-armLen * 0.22, -armLen * 0.6)
+      ctx.moveTo(0, -armLen * 0.42)
+      ctx.lineTo(armLen * 0.22, -armLen * 0.6)
+      ctx.moveTo(0, -armLen * 0.7)
+      ctx.lineTo(-armLen * 0.14, -armLen * 0.84)
+      ctx.moveTo(0, -armLen * 0.7)
+      ctx.lineTo(armLen * 0.14, -armLen * 0.84)
+      ctx.stroke()
+
+      // Hạt kim cương ở đầu nhánh
+      ctx.beginPath()
+      ctx.moveTo(0, -armLen - 3)
+      ctx.lineTo(4.2, -armLen + 4)
+      ctx.lineTo(0, -armLen + 10)
+      ctx.lineTo(-4.2, -armLen + 4)
+      ctx.closePath()
+      ctx.fill()
+    }
+    ctx.restore()
+  }
+
+  // Lõi lục giác nhỏ giữa tâm bông tuyết
+  ctx.lineWidth = 2.0
+  ctx.beginPath()
+  const hexR = variant === 0 ? 8.5 : 11
+  for (let i = 0; i < 6; i++) {
+    const a = (i * Math.PI) / 3
+    const hx = Math.cos(a) * hexR
+    const hy = Math.sin(a) * hexR
+    if (i === 0) ctx.moveTo(hx, hy)
+    else ctx.lineTo(hx, hy)
+  }
+  ctx.closePath()
+  ctx.stroke()
+  ctx.restore()
+
+  const tex = new THREE.CanvasTexture(canvas)
+  tex.colorSpace = THREE.SRGBColorSpace
+  tex.generateMipmaps = true
+  return tex
+}
+
+/**
+ * Hệ thống tuyết rơi 3D đa tầng (bokeh tròn mềm + bông tuyết tinh thể 6 cánh có hiệu ứng tan chảy) và hiệu ứng bùng nổ 3D
  */
 export function buildSnowAndStardustSystem(bokehTex, glowTex, heartTex) {
   const root = new THREE.Group()
 
-  // 1. Ba lớp tuyết rơi 3D khác kích cỡ tạo chiều sâu điện ảnh
+  // 1. Ba lớp tuyết rơi 3D bokeh mềm tạo chiều sâu điện ảnh
   const snowLayers = []
   const layerDefs = [
     { count: 190, size: 0.085, opacity: 0.55, speedMin: 0.35, speedMax: 0.65, spread: 12 },
@@ -711,6 +815,78 @@ export function buildSnowAndStardustSystem(bokehTex, glowTex, heartTex) {
     root.add(points)
     snowLayers.push({ points, geo, speeds, phases, count: def.count, spread: def.spread })
   })
+
+  // 2. Lớp 44 bông tuyết tinh thể 6 cánh rơi xoay nhẹ và có animation bị tan (thu nhỏ, dẹt mềm + vòng sương mờ)
+  const crystalGroup = new THREE.Group()
+  root.add(crystalGroup)
+  const crystalTexA = createSnowflakeCrystalTexture(0)
+  const crystalTexB = createSnowflakeCrystalTexture(1)
+  const crystalFlakes = []
+  const crystalCount = 44
+
+  function resetCrystalFlake(flake, initialRandomY = false) {
+    // 65% rơi quanh vùng sân khấu tiền cảnh / trên đảo tuyết để dễ thấy rõ cánh tinh thể và hiệu ứng tan
+    const overIsland = Math.random() < 0.65
+    if (overIsland) {
+      const ang = Math.random() * Math.PI * 2
+      const rad = Math.sqrt(Math.random()) * 2.45
+      flake.x = Math.cos(ang) * rad + 0.15
+      flake.z = Math.sin(ang) * rad * 0.85 + 0.2
+    } else {
+      flake.x = (Math.random() - 0.5) * 8.6
+      flake.z = -1.8 + Math.random() * 4.1
+    }
+
+    flake.y = initialRandomY ? 0.35 + Math.random() * 5.2 : 4.5 + Math.random() * 1.9
+    flake.speed = 0.42 + Math.random() * 0.46
+    flake.swayAmp = 0.16 + Math.random() * 0.24
+    flake.swayFreq = 0.7 + Math.random() * 0.9
+    flake.phase = Math.random() * Math.PI * 2
+    flake.spin = (Math.random() < 0.5 ? -1 : 1) * (0.45 + Math.random() * 0.95)
+    flake.baseSize = 0.068 + Math.random() * 0.068
+    flake.baseOpacity = 0.62 + Math.random() * 0.24
+    // Độ cao bông tuyết bắt đầu tan khi rơi trong không khí ấm (nếu không chạm mặt đảo trước)
+    flake.airMeltY = -0.85 + Math.random() * 2.15
+    flake.state = 'falling' // 'falling' | 'melting'
+    flake.meltProgress = 0
+    flake.meltDuration = 0.85 + Math.random() * 0.45
+    flake.landedOnSnow = false
+
+    flake.sprite.position.set(flake.x, flake.y, flake.z)
+    flake.sprite.scale.set(flake.baseSize, flake.baseSize, 1)
+    flake.mat.opacity = initialRandomY ? flake.baseOpacity : 0
+    flake.mat.rotation = Math.random() * Math.PI * 2
+    flake.meltRing.visible = false
+    flake.meltRingMat.opacity = 0
+  }
+
+  for (let i = 0; i < crystalCount; i++) {
+    const mat = new THREE.SpriteMaterial({
+      map: i % 2 === 0 ? crystalTexA : crystalTexB,
+      color: 0xf2f8ff,
+      transparent: true,
+      opacity: 0.85,
+      depthWrite: false,
+    })
+    const sprite = new THREE.Sprite(mat)
+    crystalGroup.add(sprite)
+
+    // Vòng sương tan nhẹ nở ra rồi mờ hẳn tại vị trí bông tuyết vừa tan
+    const meltRingMat = new THREE.SpriteMaterial({
+      map: bokehTex,
+      color: 0xdff1ff,
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+    })
+    const meltRing = new THREE.Sprite(meltRingMat)
+    meltRing.visible = false
+    crystalGroup.add(meltRing)
+
+    const flake = { sprite, mat, meltRing, meltRingMat }
+    resetCrystalFlake(flake, true)
+    crystalFlakes.push(flake)
+  }
 
   // 3. Nhóm hạt nổ 3D (ánh sao vàng & trái tim nổi khi bấm nhân vật hoặc cây thông)
   const burstGroup = new THREE.Group()
@@ -804,6 +980,77 @@ export function buildSnowAndStardustSystem(bokehTex, glowTex, heartTex) {
       }
       layer.geo.attributes.position.needsUpdate = true
     })
+
+    // Cập nhật 44 bông tuyết tinh thể 6 cánh rơi xoay & chạy animation tan chảy
+    crystalGroup.visible = snowEnabled
+    if (snowEnabled) {
+      for (let i = 0; i < crystalFlakes.length; i++) {
+        const f = crystalFlakes[i]
+
+        if (f.state === 'falling') {
+          f.x += (0.2 + Math.sin(elapsed * f.swayFreq + f.phase) * f.swayAmp) * dt
+          f.y -= f.speed * dt
+          f.z += Math.cos(elapsed * (f.swayFreq * 0.8) + f.phase) * 0.11 * dt
+          f.mat.rotation += f.spin * dt
+
+          // Mờ dần hiện ra êm ái khi vừa xuất hiện ở đỉnh trời
+          const fadeIn = Math.min(1, Math.max(0, (5.8 - f.y) / 0.85))
+          f.mat.opacity = f.baseOpacity * fadeIn
+          f.sprite.position.set(f.x, f.y, f.z)
+
+          // Kiểm tra điều kiện bắt đầu tan: chạm bề mặt đảo tuyết / mỏm Người tuyết hoặc chạm ngưỡng tan ấm
+          const rIsland = Math.hypot(f.x, f.z)
+          const rSnowmanLedge = Math.hypot(f.x - 2.16, f.z - 0.34)
+          const onIslandSurface = rIsland <= 1.98 || rSnowmanLedge <= 0.62
+          const groundTouchY = onIslandSurface ? getSnowHeight(f.x, f.z) + 0.06 : -99
+
+          if (onIslandSurface && f.y <= groundTouchY) {
+            f.y = groundTouchY
+            f.state = 'melting'
+            f.landedOnSnow = true
+            f.meltProgress = 0
+            f.meltRing.visible = true
+            f.meltRing.position.set(f.x, f.y, f.z)
+          } else if (f.y <= f.airMeltY) {
+            f.state = 'melting'
+            f.landedOnSnow = false
+            f.meltProgress = 0
+            f.meltRing.visible = true
+            f.meltRing.position.set(f.x, f.y, f.z)
+          }
+        } else {
+          // Pha tan chảy: chậm dần, lóe mềm một nhịp rồi thu nhỏ / dẹt dần và tan thành vòng sương mờ
+          f.meltProgress += dt / f.meltDuration
+          const p = Math.min(1, f.meltProgress)
+
+          if (!f.landedOnSnow) {
+            f.y -= f.speed * 0.16 * (1 - p) * dt
+            f.x += Math.sin(elapsed * f.swayFreq + f.phase) * 0.05 * (1 - p) * dt
+          }
+          f.mat.rotation += f.spin * (1 - p) * 0.45 * dt
+
+          const swell = p < 0.18 ? 1 + (p / 0.18) * 0.14 : 1.14 * Math.pow(1 - (p - 0.18) / 0.82, 0.85)
+          const sx = Math.max(0.015, f.baseSize * swell)
+          const sy = f.landedOnSnow
+            ? Math.max(0.008, f.baseSize * swell * (1 - p * 0.58))
+            : sx
+
+          f.sprite.position.set(f.x, f.y, f.z)
+          f.sprite.scale.set(sx, sy, 1)
+          f.mat.opacity = f.baseOpacity * Math.pow(1 - p, 1.45)
+
+          // Vòng sương tan nở rộng nhẹ rồi mờ biến mất
+          const ringScale = f.baseSize * (0.55 + p * 1.45)
+          f.meltRing.position.set(f.x, f.y, f.z)
+          f.meltRing.scale.set(ringScale, f.landedOnSnow ? ringScale * 0.55 : ringScale, 1)
+          f.meltRingMat.opacity = Math.sin(p * Math.PI) * 0.42
+
+          if (p >= 1) {
+            resetCrystalFlake(f, false)
+          }
+        }
+      }
+    }
 
     // Cập nhật các hạt nổ ánh sáng & trái tim 3D
     for (let i = activeBursts.length - 1; i >= 0; i--) {

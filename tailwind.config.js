@@ -20,6 +20,8 @@ export default {
         serifVoucher: ['"Lora"', '"Playfair Display"', 'Georgia', 'serif'],
         script: ['"Great Vibes"', '"Dancing Script"', 'cursive'],
         handwriting: ['"Dancing Script"', 'cursive'],
+        letterInk: ['"Patrick Hand"', '"Dancing Script"', 'cursive'],
+        vietUI: ['"Be Vietnam Pro"', '"Plus Jakarta Sans"', 'system-ui', 'sans-serif'],
         sansUI: ['"Plus Jakarta Sans"', 'system-ui', 'sans-serif'],
       },
       animation: {

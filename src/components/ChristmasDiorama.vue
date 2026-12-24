@@ -19,7 +19,6 @@ import {
 } from '../utils/dioramaTreeAndIsland.js'
 import {
   buildDioramaSanta,
-  buildDioramaElf,
   buildDioramaSnowman,
   buildSnowAndStardustSystem,
 } from '../utils/dioramaCharactersAndParticles.js'
@@ -49,7 +48,6 @@ let animFrameId = null
 // Các cụm mô hình và ánh sáng tương tác trong cảnh
 let treeBundle = null
 let santaBundle = null
-let elfBundle = null
 let snowmanBundle = null
 let giftItems = []
 let activeGift = null
@@ -59,28 +57,23 @@ let shockwaveRing = null
 let shockwaveMat = null
 let starPointLight = null
 let midTreeLight = null
+let warmRedTreeLight = null
 
 // Các tài nguyên texture cần giải phóng khi unmount
 const disposableTextures = []
 let interactiveTargets = []
 let lastHoverCheckMs = 0
 
-// Trạng thái hoạt ảnh tương tác, quỹ đạo chạy quanh cây, hiệu ứng nổ bùm và mượt hóa camera
+// Trạng thái hoạt ảnh tương tác, quỹ đạo dạo quanh cây, hiệu ứng nổ bùm và mượt hóa camera
 let santaOrbitAngle = 1.15
-let elfOrbitAngle = 2.08
 let santaCheer = 0
-let elfCheer = 0
-// Trạng thái chu kỳ cả 2 nhân vật tự chọn ngẫu nhiên hộp quà thật quanh gốc cây và cứ tới nơi là mở ngay
-let duoNextCooldown = 0.65
+// Trạng thái chu kỳ Ông già Noel tự chọn ngẫu nhiên hộp quà thật quanh gốc cây và cứ tới nơi là mở ngay
+let duoNextCooldown = 1.2
 let duoPhase = 'running' // 'running' | 'approaching' | 'opening'
-let duoElfStopAngle = Math.PI / 2 + 0.34
-let duoSantaStopAngle = Math.PI / 2 - 0.34
-let duoElfArrived = false
-let duoSantaArrived = false
+let duoSantaStopAngle = Math.PI / 2
 let duoTimer = 0
 let duoBursted = false
 const DUO_OPEN_DURATION = 3.6
-const MIN_CHAR_GAP = 0.68 // Luôn giữ khoảng cách tối thiểu giữa Chú Lùn và Ông già Noel để không chạy xuyên nhau
 let treeSurge = 0
 let boomCharge = 0
 let boomShake = 0
@@ -232,6 +225,11 @@ function initScene() {
   midTreeLight.position.set(0, 1.4, 0.4)
   scene.add(midTreeLight)
 
+  // Ánh đỏ ấm cực nhẹ vùng giữa–trên thân cây giúp quả châu đỏ và kẹo gậy bắt sáng tự nhiên mà không nhuộm đỏ mặt tuyết
+  warmRedTreeLight = new THREE.PointLight(0xd92638, 0.48, 2.6, 2)
+  warmRedTreeLight.position.set(0, 1.78, 0.45)
+  scene.add(warmRedTreeLight)
+
   // Dựng các tài nguyên texture chia sẻ
   const snowMaps = createSnowTextures()
   const bokehTex = createBokehTexture('rgba(255,255,255,1)', 'rgba(244,248,251,0.45)')
@@ -252,19 +250,15 @@ function initScene() {
   santaBundle = buildDioramaSanta()
   dioramaRoot.add(santaBundle.group)
 
-  elfBundle = buildDioramaElf()
-  dioramaRoot.add(elfBundle.group)
-
   snowmanBundle = buildDioramaSnowman(snowMaps)
   dioramaRoot.add(snowmanBundle.group)
 
   scene.add(dioramaRoot)
 
-  // Chỉ kiểm tra Raycaster trên lõi nón cây thông và 3 nhân vật để tránh quét 40.000 tam giác lá khi rê chuột
+  // Chỉ kiểm tra Raycaster trên lõi nón cây thông, Ông già Noel và Người tuyết để tránh quét hàng chục nghìn tam giác lá
   interactiveTargets = [
     treeBundle.hitCone,
     santaBundle.group,
-    elfBundle.group,
     snowmanBundle.group,
   ].filter(Boolean)
 
@@ -337,7 +331,7 @@ function handlePointerUp(e) {
   const hit = getRaycasterHitType(e.clientX, e.clientY)
   if (!hit) return
 
-  if (hit.type === 'santa' || hit.type === 'elf' || hit.type === 'snowman') {
+  if (hit.type === 'santa' || hit.type === 'snowman') {
     triggerCharacterCheer(hit.type)
   } else if (hit.type === 'tree') {
     triggerTreeWishSurge()
@@ -345,9 +339,9 @@ function handlePointerUp(e) {
 }
 
 /**
- * Kích hoạt màn nhảy múa xoay vòng vui nhộn + bùng nổ trái tim & bụi sao vàng quanh Ông già Noel & Chú Lùn
+ * Kích hoạt màn xoay vòng vẫy tay vui nhộn + bùng nổ trái tim & bụi sao vàng quanh Ông già Noel
  */
-function triggerCharacterCheer(focus = 'both') {
+function triggerCharacterCheer(focus = 'santa') {
   if (duoPhase === 'opening') {
     if (activeGift && particleSystem) {
       particleSystem.spawnBurst(activeGift.basePos.clone().add(new THREE.Vector3(0, activeGift.height * 0.75, 0)), 'character')
@@ -359,13 +353,6 @@ function triggerCharacterCheer(focus = 'both') {
     santaCheer = 1.0
     if (santaBundle && particleSystem) {
       const origin = santaBundle.group.position.clone().add(new THREE.Vector3(0, 0.55, 0))
-      particleSystem.spawnBurst(origin, 'character')
-    }
-  }
-  if (focus === 'elf' || focus === 'both' || focus === 'snowman') {
-    elfCheer = 1.0
-    if (elfBundle && particleSystem) {
-      const origin = elfBundle.group.position.clone().add(new THREE.Vector3(0, 0.48, 0))
       particleSystem.spawnBurst(origin, 'character')
     }
   }
@@ -403,7 +390,6 @@ function triggerTreeWishSurge() {
     boomShake = 1.0
     shockwaveProgress = 0.01
     santaCheer = 1.0
-    elfCheer = 1.0
 
     if (particleSystem) {
       particleSystem.spawnBurst(new THREE.Vector3(0, 1.65, 0.1), 'boom')
@@ -483,14 +469,16 @@ function updateAnimations(elapsed, dt) {
   if (midTreeLight) {
     midTreeLight.intensity = 1.2 + Math.sin(elapsed * 3.1 + 1.2) * 0.14 + surgeBoost * 2.2
   }
+  if (warmRedTreeLight) {
+    warmRedTreeLight.intensity = 0.48 + Math.sin(elapsed * 2.6 + 0.5) * 0.08 + surgeBoost * 0.9
+  }
   if (bloomPass) {
     bloomPass.strength = 0.25 + surgeBoost * 0.34
   }
 
-  // 2. Ông già Noel & Chú Lùn chạy đuổi vui nhộn: đủ 1 vòng (2π rad) thì cả hai dừng lại chính diện cùng mở hộp quà
-  const chaseSpeed = 0.72 + Math.sin(elapsed * 0.9) * 0.14
+  // 2. Ông già Noel dạo bộ chậm rãi quanh cây thông, tự chọn ngẫu nhiên hộp quà thật và dừng lại mở quà
+  const strollSpeed = 0.34 + Math.sin(elapsed * 0.65) * 0.05
   const santaR = 1.73
-  const elfBaseR = 1.74 + Math.sin(elapsed * 2.4) * 0.04
 
   const lerpAngle = (a, b, t) => {
     const diff = ((b - a + Math.PI * 3) % (Math.PI * 2)) - Math.PI
@@ -501,8 +489,8 @@ function updateAnimations(elapsed, dt) {
     return c * c * (3 - 2 * c)
   }
 
-  // Không chờ hết vòng: vừa chạy một nhịp ngắn là chọn ngẫu nhiên hộp quà thật tiếp theo, cứ tới nơi là mở
-  if (duoPhase === 'running' && santaCheer <= 0 && elfCheer <= 0 && giftItems.length > 0) {
+  // Vừa đi dạo một nhịp ngắn là chọn ngẫu nhiên hộp quà thật tiếp theo, tới nơi là mở ngay
+  if (duoPhase === 'running' && santaCheer <= 0 && giftItems.length > 0) {
     duoNextCooldown -= dt
     if (duoNextCooldown <= 0) {
       const pool = giftItems.map((_, idx) => idx).filter((idx) => idx !== lastOpenedGiftIdx)
@@ -510,13 +498,9 @@ function updateAnimations(elapsed, dt) {
       lastOpenedGiftIdx = chosenIdx
       activeGift = giftItems[chosenIdx]
 
-      const refAngle = Math.max(elfOrbitAngle, santaOrbitAngle + MIN_CHAR_GAP)
-      const targetElfRaw = activeGift.angle + MIN_CHAR_GAP * 0.5
-      const k = Math.ceil((refAngle - targetElfRaw + 0.12) / (Math.PI * 2))
-      duoElfStopAngle = targetElfRaw + k * Math.PI * 2
-      duoSantaStopAngle = duoElfStopAngle - MIN_CHAR_GAP
-      duoElfArrived = false
-      duoSantaArrived = false
+      const targetRaw = activeGift.angle
+      const k = Math.ceil((santaOrbitAngle - targetRaw + 0.14) / (Math.PI * 2))
+      duoSantaStopAngle = targetRaw + k * Math.PI * 2
       duoPhase = 'approaching'
       activeGift.lidGroup.rotation.x = 0
       activeGift.glowCore.visible = false
@@ -524,12 +508,12 @@ function updateAnimations(elapsed, dt) {
     }
   }
 
-  // Hộp quà được chọn khẽ rung nhẹ ra hiệu trong lúc hai nhân vật tiến lại gần
+  // Hộp quà được chọn khẽ rung nhẹ ra hiệu trong lúc Ông già Noel tiến lại gần
   if (activeGift && duoPhase === 'approaching') {
-    activeGift.group.rotation.z = Math.sin(elapsed * 5.2) * 0.03
+    activeGift.group.rotation.z = Math.sin(elapsed * 4.6) * 0.028
   }
 
-  // Biến trạng thái mở quà đôi dùng chung cho cả Ông già Noel và Chú Lùn
+  // Biến trạng thái mở quà cho Ông già Noel
   let duoBend = 0
   let duoDip = 0
   let duoArmReach = 0
@@ -586,20 +570,17 @@ function updateAnimations(elapsed, dt) {
       duoPhase = 'running'
       duoTimer = 0
       duoBursted = false
-      duoNextCooldown = 0.65
-      duoElfArrived = false
-      duoSantaArrived = false
+      duoNextCooldown = 1.2
     }
   }
 
-  // Cập nhật chuyển động cho Ông già Noel
+  // Cập nhật chuyển động thong thả cho Ông già Noel
   if (santaBundle) {
     const baseS = santaBundle.baseScale || 1.0
     santaBundle.sack.scale.set(0.95, 1.18, 0.85)
 
     if (santaCheer > 0) {
-      const maxSanta = elfOrbitAngle - MIN_CHAR_GAP
-      santaOrbitAngle = Math.min(santaOrbitAngle + dt * (chaseSpeed * 0.45), maxSanta)
+      santaOrbitAngle += dt * (strollSpeed * 0.4)
       const sx = Math.cos(santaOrbitAngle) * santaR
       const sz = Math.sin(santaOrbitAngle) * santaR
       const groundY = getSnowHeight(sx, sz) + 0.015
@@ -609,10 +590,10 @@ function updateAnimations(elapsed, dt) {
       const p = 1 - santaCheer
       santaBundle.group.position.set(sx, groundY, sz)
       santaBundle.group.rotation.set(0, tangentRot + p * Math.PI * 2, 0, 'YXZ')
-      santaBundle.leftArm.rotation.set(0, 0, 1.85 + Math.sin(elapsed * 18) * 0.45)
-      santaBundle.rightArm.rotation.set(-1.2 + Math.sin(elapsed * 18) * 0.25, 0, -0.14)
-      santaBundle.leftLeg.rotation.x = Math.sin(p * Math.PI * 2) * 0.45
-      santaBundle.rightLeg.rotation.x = -Math.sin(p * Math.PI * 2) * 0.45
+      santaBundle.leftArm.rotation.set(0, 0, 1.85 + Math.sin(elapsed * 14) * 0.35)
+      santaBundle.rightArm.rotation.set(-1.1 + Math.sin(elapsed * 14) * 0.2, 0, -0.14)
+      santaBundle.leftLeg.rotation.x = Math.sin(p * Math.PI * 2) * 0.32
+      santaBundle.rightLeg.rotation.x = -Math.sin(p * Math.PI * 2) * 0.32
       santaBundle.headGroup.rotation.x = 0
     } else if (duoPhase === 'opening') {
       const sx = Math.cos(duoSantaStopAngle) * santaR
@@ -631,44 +612,23 @@ function updateAnimations(elapsed, dt) {
       santaBundle.leftArm.rotation.set(
         -duoArmReach - duoCheerWave * 0.3,
         0,
-        0.35 + duoCheerWave * (1.45 + Math.sin(elapsed * 14) * 0.28)
+        0.35 + duoCheerWave * (1.45 + Math.sin(elapsed * 12) * 0.24)
       )
       santaBundle.rightArm.rotation.set(-0.78 - duoArmReach * 0.35, 0, -0.14)
       santaBundle.headGroup.rotation.x = duoBend * 0.4 - duoCheerWave * 0.14
-    } else if (duoPhase === 'approaching' && duoSantaArrived) {
-      const sx = Math.cos(duoSantaStopAngle) * santaR
-      const sz = Math.sin(duoSantaStopAngle) * santaR
-      const groundY = getSnowHeight(sx, sz) + 0.015
-      const faceGiftRot = activeGift
-        ? Math.atan2(activeGift.basePos.x - sx, activeGift.basePos.z - sz)
-        : Math.atan2(-sx, -sz)
-      santaBundle.group.position.set(sx, groundY, sz)
-      santaBundle.group.rotation.set(0, faceGiftRot, 0, 'YXZ')
-      santaBundle.leftLeg.rotation.x = 0
-      santaBundle.rightLeg.rotation.x = 0
-      santaBundle.leftArm.rotation.set(0, 0, 0.35 + Math.sin(elapsed * 5) * 0.12)
-      santaBundle.rightArm.rotation.set(-0.78, 0, -0.14)
-      santaBundle.headGroup.rotation.x = 0.12
     } else {
-      const maxSantaAngle = elfOrbitAngle - MIN_CHAR_GAP
-      let santaRunSpeed = chaseSpeed
       if (duoPhase === 'approaching') {
         const rem = duoSantaStopAngle - santaOrbitAngle
-        if (rem <= 0.06) {
-          santaOrbitAngle = Math.min(duoSantaStopAngle, maxSantaAngle)
-          duoSantaArrived = true
-          santaRunSpeed = 0
+        if (rem <= 0.04) {
+          santaOrbitAngle = duoSantaStopAngle
+          duoPhase = 'opening'
+          duoTimer = 0
+          duoBursted = false
         } else {
-          // Chạy đều theo tốc độ Chú Lùn, chỉ tiến vào sát khi khoảng cách đủ rộng (không bao giờ vượt mặt)
-          const rawSpeed = Math.min(1.06, Math.max(chaseSpeed * 0.85, rem * 1.4))
-          const nextSanta = Math.min(duoSantaStopAngle, santaOrbitAngle + dt * rawSpeed)
-          santaOrbitAngle = Math.min(nextSanta, maxSantaAngle)
+          santaOrbitAngle = Math.min(duoSantaStopAngle, santaOrbitAngle + dt * strollSpeed)
         }
       } else {
-        const targetSantaAngle = elfOrbitAngle - (0.82 + Math.sin(elapsed * 1.1) * 0.12)
-        const gap = targetSantaAngle - santaOrbitAngle
-        santaRunSpeed = THREE.MathUtils.clamp(chaseSpeed + gap * 0.55, chaseSpeed * 0.55, 1.06)
-        santaOrbitAngle = Math.min(santaOrbitAngle + dt * santaRunSpeed, maxSantaAngle)
+        santaOrbitAngle += dt * strollSpeed
       }
 
       const sx = Math.cos(santaOrbitAngle) * santaR
@@ -676,131 +636,26 @@ function updateAnimations(elapsed, dt) {
       const groundY = getSnowHeight(sx, sz) + 0.015
       const tangentRot = Math.atan2(-Math.sin(santaOrbitAngle), Math.cos(santaOrbitAngle))
 
-      const stride = elapsed * 10.2
+      const stride = elapsed * 5.2
       santaBundle.group.position.set(sx, groundY, sz)
       santaBundle.group.rotation.set(0, tangentRot, 0, 'YXZ')
-      santaBundle.leftLeg.rotation.x = Math.sin(stride) * 0.62
-      santaBundle.rightLeg.rotation.x = -Math.sin(stride) * 0.62
-      santaBundle.leftArm.rotation.x = -Math.sin(stride) * 0.5
-      santaBundle.leftArm.rotation.z = 0.35 + Math.sin(stride * 0.5) * 0.15
-      santaBundle.rightArm.rotation.x = -0.88 + Math.sin(stride) * 0.12
+      santaBundle.leftLeg.rotation.x = Math.sin(stride) * 0.42
+      santaBundle.rightLeg.rotation.x = -Math.sin(stride) * 0.42
+      santaBundle.leftArm.rotation.x = -Math.sin(stride) * 0.32
+      santaBundle.leftArm.rotation.z = 0.35 + Math.sin(stride * 0.5) * 0.1
+      santaBundle.rightArm.rotation.x = -0.84 + Math.sin(stride) * 0.08
       santaBundle.rightArm.rotation.z = -0.14
       santaBundle.headGroup.rotation.x = 0
     }
-    santaBundle.headGroup.rotation.z = Math.sin(elapsed * 5.1) * 0.06
-    santaBundle.hatPivot.rotation.z = Math.sin(elapsed * 5.1) * 0.09
+    santaBundle.headGroup.rotation.z = Math.sin(elapsed * 2.6) * 0.045
+    santaBundle.hatPivot.rotation.z = Math.sin(elapsed * 2.6) * 0.065
 
     const targetSantaScale = hoveredTarget.value === 'santa' ? baseS * 1.07 : baseS
     const ss = THREE.MathUtils.lerp(santaBundle.group.scale.x, targetSantaScale, dt * 8)
     santaBundle.group.scale.setScalar(ss)
   }
 
-  // Cập nhật chuyển động cho Chú Lùn
-  if (elfBundle) {
-    if (elfCheer > 0) {
-      elfOrbitAngle += dt * (chaseSpeed * 0.45)
-      const ex = Math.cos(elfOrbitAngle) * elfBaseR
-      const ez = Math.sin(elfOrbitAngle) * elfBaseR
-      const groundY = getSnowHeight(ex, ez) + 0.01
-      const tangentRot = Math.atan2(-Math.sin(elfOrbitAngle), Math.cos(elfOrbitAngle))
-
-      elfCheer = Math.max(0, elfCheer - dt * 0.96)
-      const p = 1 - elfCheer
-      elfBundle.group.position.set(ex, groundY, ez)
-      elfBundle.group.rotation.set(0, tangentRot - p * Math.PI * 2, 0, 'YXZ')
-      elfBundle.leftArm.rotation.set(0, 0, 1.9 + Math.sin(elapsed * 20) * 0.45)
-      elfBundle.leftLeg.rotation.x = Math.sin(p * Math.PI * 2) * 0.52
-      elfBundle.rightLeg.rotation.x = -Math.sin(p * Math.PI * 2) * 0.52
-      elfBundle.headGroup.rotation.x = 0
-    } else if (duoPhase === 'opening') {
-      const ex = Math.cos(duoElfStopAngle) * elfBaseR
-      const ez = Math.sin(duoElfStopAngle) * elfBaseR
-      const groundY = getSnowHeight(ex, ez) + 0.01
-      const faceGiftRot = activeGift
-        ? Math.atan2(activeGift.basePos.x - ex, activeGift.basePos.z - ez)
-        : Math.atan2(-ex, -ez)
-      const tangentRot = Math.atan2(-Math.sin(duoElfStopAngle), Math.cos(duoElfStopAngle))
-      const rotY = duoPhaseExit ? lerpAngle(faceGiftRot, tangentRot, duoTurnK) : faceGiftRot
-
-      elfBundle.group.position.set(ex, groundY + duoDip, ez)
-      elfBundle.group.rotation.set(duoBend, rotY, 0, 'YXZ')
-      elfBundle.leftLeg.rotation.x = 0
-      elfBundle.rightLeg.rotation.x = 0
-      elfBundle.leftArm.rotation.set(
-        -duoArmReach - duoCheerWave * 0.25,
-        0,
-        0.42 + duoCheerWave * (1.42 + Math.sin(elapsed * 15) * 0.3)
-      )
-      elfBundle.rightArm.rotation.set(-0.68 - duoArmReach * 0.38, 0, 0)
-      elfBundle.headGroup.rotation.x = duoBend * 0.4 - duoCheerWave * 0.14
-      elfBundle.headGroup.rotation.y = 0
-    } else if (duoPhase === 'approaching' && duoElfArrived) {
-      const ex = Math.cos(duoElfStopAngle) * elfBaseR
-      const ez = Math.sin(duoElfStopAngle) * elfBaseR
-      const groundY = getSnowHeight(ex, ez) + 0.01
-      const faceGiftRot = activeGift
-        ? Math.atan2(activeGift.basePos.x - ex, activeGift.basePos.z - ez)
-        : Math.atan2(-ex, -ez)
-      elfBundle.group.position.set(ex, groundY, ez)
-      elfBundle.group.rotation.set(0, faceGiftRot, 0, 'YXZ')
-      elfBundle.leftLeg.rotation.x = 0
-      elfBundle.rightLeg.rotation.x = 0
-      elfBundle.leftArm.rotation.set(0, 0, 0.42 + Math.sin(elapsed * 5.8) * 0.16)
-      elfBundle.rightArm.rotation.set(-0.68, 0, 0)
-      elfBundle.headGroup.rotation.x = 0.1
-      elfBundle.headGroup.rotation.y = Math.sin(elapsed * 2.5) * 0.22
-    } else {
-      if (duoPhase === 'approaching') {
-        const rem = duoElfStopAngle - elfOrbitAngle
-        if (rem <= 0.06) {
-          elfOrbitAngle = duoElfStopAngle
-          duoElfArrived = true
-        } else {
-          elfOrbitAngle = Math.min(duoElfStopAngle, elfOrbitAngle + dt * chaseSpeed)
-        }
-      } else {
-        elfOrbitAngle += dt * chaseSpeed
-      }
-
-      const ex = Math.cos(elfOrbitAngle) * elfBaseR
-      const ez = Math.sin(elfOrbitAngle) * elfBaseR
-      const groundY = getSnowHeight(ex, ez) + 0.01
-      const tangentRot = Math.atan2(-Math.sin(elfOrbitAngle), Math.cos(elfOrbitAngle))
-
-      const stride = elapsed * 11.8
-      elfBundle.group.position.set(ex, groundY, ez)
-      elfBundle.group.rotation.set(0, tangentRot, 0, 'YXZ')
-      elfBundle.leftLeg.rotation.x = Math.sin(stride) * 0.72
-      elfBundle.rightLeg.rotation.x = -Math.sin(stride) * 0.72
-      elfBundle.leftArm.rotation.x = -Math.sin(stride) * 0.58
-      elfBundle.leftArm.rotation.z = 0.42
-      elfBundle.rightArm.rotation.x = -0.68 + Math.sin(stride) * 0.18
-      elfBundle.headGroup.rotation.x = 0
-      elfBundle.headGroup.rotation.y = Math.sin(elapsed * 2.1) * 0.42
-    }
-
-    // Chú Lùn chuyển động mũ tinh nghịch
-    elfBundle.hatPivot.rotation.z = Math.sin(elapsed * 5.9) * 0.1
-
-    const baseE = elfBundle.baseScale || 1.0
-    const targetElfScale = hoveredTarget.value === 'elf' ? baseE * 1.08 : baseE
-    const es = THREE.MathUtils.lerp(elfBundle.group.scale.x, targetElfScale, dt * 8)
-    elfBundle.group.scale.setScalar(es)
-
-    // Khóa an toàn: nếu đang chờ/chạy và Chú Lùn lùi sát Ông già Noel khi nhảy ăn mừng thì đẩy nhẹ giữ đúng khoảng cách
-    if (duoPhase !== 'opening' && elfOrbitAngle < santaOrbitAngle + MIN_CHAR_GAP) {
-      elfOrbitAngle = santaOrbitAngle + MIN_CHAR_GAP
-    }
-
-    // Đảm bảo khi cả hai đều tới vị trí thì lập tức chuyển sang mở quà chung
-    if (duoPhase === 'approaching' && duoElfArrived && duoSantaArrived) {
-      duoPhase = 'opening'
-      duoTimer = 0
-      duoBursted = false
-    }
-  }
-
-  // 4. Người tuyết đứng im vững vàng trên mỏm tuyết bên phải
+  // 3. Người tuyết đứng im vững vàng trên mỏm tuyết bên phải
   if (snowmanBundle) {
     snowmanBundle.leftArm.rotation.z = 0
     snowmanBundle.rightArm.rotation.z = 0
