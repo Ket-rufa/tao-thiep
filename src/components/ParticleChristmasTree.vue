@@ -415,7 +415,7 @@ function startMerryTitleReveal() {
           if (autoFlowActive && !props.paused && morphMode.value === 'tree' && !previewPhotoCard.value && !pendingLetterOpen) {
             setMorphMode('text', true)
           }
-        }, 8000)
+        }, 5000)
       }
     }
 
