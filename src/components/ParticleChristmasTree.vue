@@ -217,6 +217,7 @@ let photoCardTextures = []
 // Trạng thái hoạt ảnh thời gian thực
 let introElapsed = 0
 const INTRO_DURATION = 6.4
+const TREE_SCALE = 1.12
 let clickPulseTime = -1
 let pendingLetterOpen = false
 let letterMorphElapsed = 0
@@ -288,7 +289,7 @@ function projectTreeTopToScreen() {
   if (!camera || !renderer) {
     return { x: window.innerWidth / 2, y: window.innerHeight * 0.14 }
   }
-  const v = new THREE.Vector3(0, 4.95, 0).project(camera)
+  const v = new THREE.Vector3(0, 4.95 * TREE_SCALE, 0).project(camera)
   return {
     x: (v.x * 0.5 + 0.5) * window.innerWidth,
     y: (-v.y * 0.5 + 0.5) * window.innerHeight,
@@ -1518,11 +1519,17 @@ function animate(nowMs) {
     if (morphMode.value === 'tree') {
       const rot = elapsed * 0.2
       morphPoints.rotation.y = rot
-      if (treeExtrasGroup) treeExtrasGroup.rotation.y = rot
+      morphPoints.scale.setScalar(TREE_SCALE)
+      if (treeExtrasGroup) {
+        treeExtrasGroup.rotation.y = rot
+        treeExtrasGroup.scale.setScalar(TREE_SCALE)
+      }
     } else if (morphMode.value === 'heart') {
       morphPoints.rotation.y += dt * 0.48
+      morphPoints.scale.setScalar(THREE.MathUtils.lerp(morphPoints.scale.x, 1, dt * 5))
     } else {
       morphPoints.rotation.y = THREE.MathUtils.lerp(morphPoints.rotation.y, 0, dt * 4.5)
+      morphPoints.scale.setScalar(THREE.MathUtils.lerp(morphPoints.scale.x, 1, dt * 5))
     }
   }
 

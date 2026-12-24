@@ -1,5 +1,6 @@
 <script setup>
 import { ref, computed, watch, nextTick, onMounted, onUnmounted } from 'vue'
+import { useChristmasAudio } from '../composables/useChristmasAudio.js'
 
 /**
  * ============================================================================
@@ -86,6 +87,11 @@ const props = defineProps({
     type: Boolean,
     default: false,
   },
+  // Phát hiệu ứng cây thông hạt nổ bung & gom thành phong bì khi mở thẳng link ?view=letter
+  playIntroBurst: {
+    type: Boolean,
+    default: false,
+  },
 })
 
 const emit = defineEmits(['close', 'reply-submitted'])
@@ -167,8 +173,8 @@ function createPolaroidArtwork(theme) {
 const stage = ref('preview')
 const lang = ref('vi')
 const themeMode = ref(props.initialTheme === 'christmas' ? 'christmas' : 'pastel')
-const isMuted = ref(false)
-const isAudioActive = ref(false)
+const { isMusicPlaying, startMusic, toggleMusic } = useChristmasAudio()
+const isMuted = computed(() => !isMusicPlaying.value)
 const showMoreMenu = ref(false)
 const showReplyModal = ref(false)
 const customizerTab = ref('letter') // 'letter' | 'photos' | 'share'
@@ -251,11 +257,6 @@ const activeTimers = new Set()
 let writingRafId = null
 let particleRafId = null
 let panInertiaRafId = null
-let audioEl = null
-let webAudioCtx = null
-let webAudioGain = null
-let webAudioStepTimer = null
-let webAudioStepIdx = 0
 
 // ============================================================================
 // TÍNH TOÁN NỘI DUNG & CHUỖI KÝ TỰ UNICODE TIẾNG VIỆT (KHÔNG TÁCH DẤU)
@@ -351,12 +352,23 @@ const uiText = computed(() =>
 const activeDateText = computed(() =>
   lang.value === 'vi' ? letterData.value.dateText : letterData.value.dateTextEn
 )
+const activeGreeting = computed(() => {
+  const name = (letterData.value.recipientName || '').trim()
+  if (!name) return ''
+  return lang.value === 'vi' ? `Gửi ${name},` : `Dear ${name},`
+})
 const activeParagraphs = computed(() =>
   lang.value === 'vi' ? letterData.value.paragraphs : letterData.value.paragraphsEn
 )
 const activeSignature = computed(() =>
   lang.value === 'vi' ? letterData.value.signature : letterData.value.signatureEn
 )
+const activeSenderName = computed(() => {
+  const sender = (letterData.value.senderName || '').trim()
+  const sig = (activeSignature.value || '').trim()
+  if (!sender || sender.toLowerCase() === sig.toLowerCase()) return ''
+  return sender
+})
 
 // Chia bức thư thành các phần tử ký tự nguyên vẹn (Array.from) kèm chỉ số toàn cục để đo tọa độ chính xác
 const tokenizedLetter = computed(() => {
@@ -365,6 +377,12 @@ const tokenizedLetter = computed(() => {
     char,
     idx: cursor++,
     section: 'date',
+  }))
+
+  const greetingChars = Array.from(activeGreeting.value).map((char) => ({
+    char,
+    idx: cursor++,
+    section: 'greeting',
   }))
 
   const paragraphBlocks = activeParagraphs.value.map((text, pIdx) => ({
@@ -382,10 +400,18 @@ const tokenizedLetter = computed(() => {
     section: 'signature',
   }))
 
+  const senderChars = Array.from(activeSenderName.value).map((char) => ({
+    char,
+    idx: cursor++,
+    section: 'sender',
+  }))
+
   return {
     dateChars,
+    greetingChars,
     paragraphBlocks,
     signatureChars,
+    senderChars,
     total: cursor,
   }
 })
@@ -439,109 +465,14 @@ function clearAllTimers() {
 }
 
 // ============================================================================
-// HỆ THỐNG ÂM THANH NỀN (Ưu tiên LETTER_CONFIG.musicUrl, dự phòng Piano Web Audio)
+// HỆ THỐNG ÂM THANH NỀN (DÙNG CHUNG YOUTUBE IFRAME PLAYER TỪ 1:25)
 // ============================================================================
-const PIANO_FREQS = {
-  C3: 130.81, F3: 174.61, G3: 196.0, A3: 220.0,
-  C4: 261.63, D4: 293.66, E4: 329.63, F4: 349.23, G4: 392.0, A4: 440.0, B4: 493.88,
-  C5: 523.25, D5: 587.33, E5: 659.25, G5: 783.99,
-}
-
-const AMBIENT_CHORDS = [
-  ['C3', 'E4', 'G4', 'B4', 1100],
-  ['C3', 'E4', 'G4', 'C5', 900],
-  ['A3', 'E4', 'A4', 'C5', 1100],
-  ['A3', 'E4', 'G4', 'B4', 900],
-  ['F3', 'C4', 'F4', 'A4', 1100],
-  ['F3', 'C4', 'E4', 'G4', 900],
-  ['G3', 'D4', 'G4', 'B4', 1150],
-  ['G3', 'D4', 'F4', 'A4', 950],
-]
-
-function playWarmPianoStep() {
-  if (!isAudioActive.value || isMuted.value || !webAudioCtx || !webAudioGain) return
-  const [bass, n1, n2, n3, durMs] = AMBIENT_CHORDS[webAudioStepIdx]
-  const now = webAudioCtx.currentTime + 0.03
-  ;[bass, n1, n2, n3].forEach((noteName, i) => {
-    const freq = PIANO_FREQS[noteName]
-    if (!freq) return
-    const osc = webAudioCtx.createOscillator()
-    const g = webAudioCtx.createGain()
-    osc.type = i === 0 ? 'sine' : 'triangle'
-    osc.frequency.setValueAtTime(freq, now + i * 0.055)
-    const peak = i === 0 ? 0.14 : 0.075
-    g.gain.setValueAtTime(0.0001, now + i * 0.055)
-    g.gain.linearRampToValueAtTime(peak, now + i * 0.055 + 0.06)
-    g.gain.exponentialRampToValueAtTime(0.0001, now + i * 0.055 + (durMs / 1000) * 1.45)
-    osc.connect(g)
-    g.connect(webAudioGain)
-    osc.start(now + i * 0.055)
-    osc.stop(now + i * 0.055 + (durMs / 1000) * 1.55)
-  })
-  webAudioStepIdx = (webAudioStepIdx + 1) % AMBIENT_CHORDS.length
-  webAudioStepTimer = window.setTimeout(playWarmPianoStep, durMs)
-}
-
 function startAmbientAudio() {
-  if (isMuted.value) return
-  if (LETTER_CONFIG.musicUrl) {
-    try {
-      if (!audioEl) {
-        audioEl = new Audio(LETTER_CONFIG.musicUrl)
-        audioEl.loop = true
-        audioEl.volume = 0.36
-      }
-      const p = audioEl.play()
-      if (p && typeof p.catch === 'function') p.catch(() => {})
-      isAudioActive.value = true
-      return
-    } catch {
-      // Dự phòng sang Web Audio API nếu file ngoài lỗi
-    }
-  }
-
-  try {
-    if (!webAudioCtx) {
-      const AC = window.AudioContext || window.webkitAudioContext
-      webAudioCtx = new AC()
-      webAudioGain = webAudioCtx.createGain()
-      webAudioGain.gain.value = 0.45
-      const lp = webAudioCtx.createBiquadFilter()
-      lp.type = 'lowpass'
-      lp.frequency.value = 1850
-      webAudioGain.connect(lp)
-      lp.connect(webAudioCtx.destination)
-    }
-    if (webAudioCtx.state === 'suspended') {
-      webAudioCtx.resume()
-    }
-    if (!isAudioActive.value) {
-      isAudioActive.value = true
-      playWarmPianoStep()
-    }
-  } catch {
-    // Bỏ qua nếu thiết bị chặn AudioContext
-  }
-}
-
-function stopAmbientAudio() {
-  isAudioActive.value = false
-  if (audioEl) {
-    audioEl.pause()
-  }
-  if (webAudioStepTimer) {
-    clearTimeout(webAudioStepTimer)
-    webAudioStepTimer = null
-  }
+  startMusic(false)
 }
 
 function toggleMute() {
-  isMuted.value = !isMuted.value
-  if (isMuted.value) {
-    stopAmbientAudio()
-  } else {
-    startAmbientAudio()
-  }
+  toggleMusic()
 }
 
 // ============================================================================
@@ -554,6 +485,242 @@ const bgStars = []
 const bgDomeDots = []
 const bgSnowDots = []
 let lastParticleTs = 0
+
+// Trạng thái hiệu ứng nổ cây thông hạt -> gom thành phong bì khi mở thẳng ?view=letter
+const introBurstActive = ref(false)
+const envelopeRevealReady = ref(!props.playIntroBurst)
+const INTRO_BURST_DURATION = 2.48
+let introBurstElapsed = 0
+const introParticles = []
+
+function buildIntroBurstParticles() {
+  const vw = window.innerWidth || 1280
+  const vh = window.innerHeight || 720
+  const cx = vw * 0.5
+  const cy = vh * 0.5
+
+  // Khớp đúng kích thước phong bì thật (--env-w = min(84vw, 396px), --env-h = envW * 0.68)
+  const envW = Math.min(vw * 0.84, 396)
+  const envH = envW * 0.68
+  const treeH = Math.min(vh * 0.44, 320)
+  const treeMaxR = treeH * 0.42
+  const treeBaseY = cy + treeH * 0.46
+
+  const isXmas = themeMode.value === 'christmas'
+  const treePalette = isXmas
+    ? ['#fff8eb', '#f6d365', '#f5b3a0', '#ffcfd6']
+    : ['#ffffff', '#c7e9fb', '#ffd9ec', '#e9f6ff']
+  const envBorderColor = isXmas ? '#f6d365' : '#e6f5ff'
+  const envBodyColor = isXmas ? '#c93a44' : '#9ad0eb'
+  const waxColor = isXmas ? '#ffd36b' : '#2fb4de'
+
+  const count = vw < 640 ? 480 : 720
+  introParticles.length = 0
+
+  for (let i = 0; i < count; i++) {
+    // 1. Tọa độ cây thông hạt 12 tầng mềm mại ở trung tâm
+    const u = Math.random()
+    const hNorm = Math.pow(u, 0.86) // dày hơn ở phần tán dưới
+    const tierWave = 0.82 + 0.18 * Math.pow(Math.abs(Math.sin(hNorm * Math.PI * 11)), 0.7)
+    const maxRAtH = treeMaxR * (1 - hNorm * 0.96) * tierWave
+    const radFrac = Math.pow(Math.random(), 0.55)
+    const ang = Math.random() * Math.PI * 2
+    let tx = cx + Math.cos(ang) * maxRAtH * radFrac
+    let ty = treeBaseY - hNorm * treeH + Math.sin(ang) * maxRAtH * radFrac * 0.08
+    let tColor = treePalette[i % treePalette.length]
+    // Một ít hạt tạo điểm nhấn ngôi sao/nơ trên đỉnh
+    if (i < 24) {
+      const sa = (i / 24) * Math.PI * 2
+      const sr = (i % 2 === 0 ? 15 : 6.5) * (0.85 + Math.random() * 0.25)
+      tx = cx + Math.cos(sa - Math.PI / 2) * sr
+      ty = treeBaseY - treeH - 12 + Math.sin(sa - Math.PI / 2) * sr
+      tColor = isXmas ? '#ffe18c' : '#ffcee6'
+    }
+
+    // 2. Hướng nổ bung tỏa tròn 3D kèm chút ngẫu nhiên tự nhiên
+    const dx = tx - cx
+    const dy = ty - (cy + 8)
+    const len = Math.max(18, Math.hypot(dx, dy))
+    const burstSpeed = Math.min(vw, vh) * (0.28 + Math.random() * 0.44)
+    const ex = (dx / len) * burstSpeed + (Math.random() - 0.5) * 140
+    const ey = (dy / len) * burstSpeed + (Math.random() - 0.5) * 140
+
+    // 3. Tọa độ đích xếp khít thành hình phong bì thư (viền ngoài, nắp V, nếp gấp, dấu sáp giữa)
+    let px = cx
+    let py = cy
+    let pColor = envBodyColor
+    const role = Math.random()
+
+    if (role < 0.34) {
+      // Viền chữ nhật ngoài của phong bì
+      const edge = Math.floor(Math.random() * 4)
+      const f = Math.random() - 0.5
+      if (edge === 0) { px = cx + f * envW; py = cy - envH * 0.5 }
+      else if (edge === 1) { px = cx + f * envW; py = cy + envH * 0.5 }
+      else if (edge === 2) { px = cx - envW * 0.5; py = cy + f * envH }
+      else { px = cx + envW * 0.5; py = cy + f * envH }
+      pColor = envBorderColor
+    } else if (role < 0.54) {
+      // Nắp tam giác chữ V từ 2 góc trên xuống giữa
+      const side = Math.random() < 0.5 ? -1 : 1
+      const s = Math.random()
+      px = cx + side * envW * 0.5 * s
+      py = cy + 0.04 * envH - s * envH * 0.54
+      pColor = envBorderColor
+    } else if (role < 0.66) {
+      // Hai đường chéo nếp gấp dưới
+      const side = Math.random() < 0.5 ? -1 : 1
+      const s = Math.random()
+      px = cx + side * envW * 0.5 * (0.2 + s * 0.8)
+      py = cy + 0.08 * envH + s * envH * 0.42
+      pColor = envBorderColor
+    } else if (role < 0.74) {
+      // Dấu sáp phát sáng tròn chính giữa phong bì
+      const wa = Math.random() * Math.PI * 2
+      const wr = Math.sqrt(Math.random()) * Math.min(envW, envH) * 0.095
+      px = cx + Math.cos(wa) * wr
+      py = cy + 0.04 * envH + Math.sin(wa) * wr
+      pColor = waxColor
+    } else {
+      // Hạt bụi sao phủ đều bên trong thân phong bì
+      px = cx + (Math.random() - 0.5) * envW * 0.94
+      py = cy + (Math.random() - 0.5) * envH * 0.92
+      pColor = Math.random() < 0.25 ? '#ffffff' : envBodyColor
+    }
+
+    introParticles.push({
+      tx,
+      ty,
+      ex,
+      ey,
+      px,
+      py,
+      size: 1.4 + Math.random() * 2.2,
+      phase: Math.random() * Math.PI * 2,
+      tColor,
+      pColor,
+    })
+  }
+}
+
+function startIntroBurst() {
+  buildIntroBurstParticles()
+  introBurstElapsed = 0
+  introBurstActive.value = true
+  envelopeRevealReady.value = false
+}
+
+function scheduleAutoOpen(delayMs = 700) {
+  scheduleTimer(() => {
+    if (stage.value === 'preview' && !showReplyModal.value && !introBurstActive.value) {
+      startOpeningSequence()
+    }
+  }, delayMs)
+}
+
+function skipIntroBurst(autoOpenAfter = false) {
+  if (!introBurstActive.value) return
+  introBurstActive.value = false
+  envelopeRevealReady.value = true
+  introParticles.length = 0
+  if (autoOpenAfter) {
+    scheduleAutoOpen(2200)
+  }
+}
+
+function renderIntroBurst(ctx, vw, vh, dt, elapsedSec) {
+  if (!introBurstActive.value) return
+  introBurstElapsed += dt
+  const t = introBurstElapsed
+  const cx = vw * 0.5
+  const cy = vh * 0.5
+  const isXmas = themeMode.value === 'christmas'
+
+  // Mở dần phong bì thật & thẻ thông tin ở nhịp cuối (1.98–2.48s)
+  if (t >= 1.98 && !envelopeRevealReady.value) {
+    envelopeRevealReady.value = true
+  }
+
+  // Vẽ vòng sóng xung kích dịu lúc vừa nổ (0.85–1.52s)
+  if (t >= 0.85 && t < 1.52) {
+    const rp = (t - 0.85) / 0.67
+    const r = 18 + rp * Math.min(vw, vh) * 0.44
+    ctx.save()
+    ctx.globalAlpha = Math.max(0, (1 - rp) * 0.55)
+    ctx.strokeStyle = isXmas ? '#ffe29c' : '#d8f1ff'
+    ctx.lineWidth = 2.2 * (1 - rp * 0.6)
+    ctx.beginPath()
+    ctx.arc(cx, cy, r, 0, Math.PI * 2)
+    ctx.stroke()
+    ctx.restore()
+  }
+
+  const fadeOut = t >= 2.02 ? Math.max(0, 1 - (t - 2.02) / 0.46) : 1
+  const appear = Math.min(1, t / 0.35)
+
+  ctx.save()
+  ctx.globalCompositeOperation = 'lighter'
+
+  for (let i = 0; i < introParticles.length; i++) {
+    const p = introParticles[i]
+    let x = p.tx
+    let y = p.ty
+    let color = p.tColor
+    let scale = 1
+
+    if (t < 0.65) {
+      // Nhịp 1: Cây thông hạt lấp lánh hiện lên
+      const e = 1 - Math.pow(1 - Math.min(1, t / 0.55), 3)
+      x = cx + (p.tx - cx) * (0.84 + 0.16 * e)
+      y = cy + (p.ty - cy) * (0.84 + 0.16 * e)
+      scale = 0.85 + 0.25 * Math.sin(elapsedSec * 7 + p.phase)
+    } else if (t < 0.85) {
+      // Nhịp 2: Co nhẹ vào tâm lấy đà
+      const sq = 1 - ((t - 0.65) / 0.2) * 0.18
+      x = cx + (p.tx - cx) * sq
+      y = cy + (p.ty - cy) * sq
+      scale = 1.05
+    } else if (t < 1.42) {
+      // Nhịp 3: Nổ bung toàn bộ hạt ra không gian
+      const bp = (t - 0.85) / 0.57
+      const easeOut = 1 - Math.pow(1 - bp, 3)
+      const sx = cx + (p.tx - cx) * 0.82
+      const sy = cy + (p.ty - cy) * 0.82
+      x = sx + p.ex * easeOut
+      y = sy + p.ey * easeOut
+      color = Math.sin(bp * Math.PI) > 0.55 ? '#ffffff' : p.tColor
+      scale = 1.15 - bp * 0.15
+    } else {
+      // Nhịp 4: Xoáy hút ngược gom khít thành hình phong bì thư tay
+      const gp = Math.min(1, (t - 1.42) / 0.62)
+      const easeInOut = gp < 0.5 ? 4 * gp * gp * gp : 1 - Math.pow(-2 * gp + 2, 3) / 2
+      const sx = cx + (p.tx - cx) * 0.82 + p.ex
+      const sy = cy + (p.ty - cy) * 0.82 + p.ey
+      const swirl = (1 - easeInOut) * 0.72
+      const ang = swirl * (i % 2 === 0 ? 1 : -1)
+      const dx = sx + (p.px - sx) * easeInOut - cx
+      const dy = sy + (p.py - sy) * easeInOut - cy
+      x = cx + dx * Math.cos(ang) - dy * Math.sin(ang) * 0.45
+      y = cy + dx * Math.sin(ang) * 0.45 + dy * Math.cos(ang)
+      color = gp > 0.35 ? p.pColor : p.tColor
+      scale = 0.92 + Math.sin(gp * Math.PI) * 0.25
+    }
+
+    const alpha = appear * fadeOut * (0.68 + 0.32 * Math.sin(elapsedSec * 9 + p.phase))
+    if (alpha <= 0.02) continue
+    ctx.globalAlpha = Math.min(1, alpha)
+    ctx.fillStyle = color
+    ctx.beginPath()
+    ctx.arc(x, y, Math.max(0.8, p.size * scale), 0, Math.PI * 2)
+    ctx.fill()
+  }
+
+  ctx.restore()
+
+  if (t >= INTRO_BURST_DURATION) {
+    skipIntroBurst(true)
+  }
+}
 
 function initStarryBackground() {
   const w = window.innerWidth || 1280
@@ -822,7 +989,8 @@ function stepParticles(ts) {
 
   ctx.clearRect(0, 0, vw, vh)
 
-  // Cập nhật các bông tuyết 6 cánh rơi nhẹ toàn màn hình thư kèm hiệu ứng tan chảy
+  // Cập nhật hiệu ứng nổ cây thông -> gom thành phong bì & bông tuyết 6 cánh tan chảy
+  renderIntroBurst(ctx, vw, vh, dt, elapsedSec)
   for (let i = 0; i < ambientFlakes.length; i++) {
     const f = ambientFlakes[i]
     if (!f.melting) {
@@ -974,8 +1142,10 @@ function startQuillWriting() {
 
     const flatChars = [
       ...tokenizedLetter.value.dateChars,
+      ...tokenizedLetter.value.greetingChars,
       ...tokenizedLetter.value.paragraphBlocks.flatMap((b) => b.chars),
       ...tokenizedLetter.value.signatureChars,
+      ...tokenizedLetter.value.senderChars,
     ]
 
     const tick = (now) => {
@@ -1144,6 +1314,7 @@ function startOpeningSequence() {
 // Bấm "Xem toàn bộ": nhảy thẳng sang trạng thái hoàn tất ngay lập tức
 function skipToComplete() {
   clearAllTimers()
+  skipIntroBurst()
   showMoreMenu.value = false
   if (!isMuted.value) {
     startAmbientAudio()
@@ -1770,6 +1941,12 @@ onMounted(() => {
   hydrateLetterFromUrlOrStorage()
   resizeParticleCanvas()
   initAmbientFlakes()
+  if (props.playIntroBurst) {
+    startIntroBurst()
+  } else {
+    envelopeRevealReady.value = true
+    scheduleAutoOpen(2200)
+  }
   window.addEventListener('resize', resizeParticleCanvas)
   particleRafId = requestAnimationFrame(stepParticles)
 })
@@ -1777,14 +1954,10 @@ onMounted(() => {
 onUnmounted(() => {
   clearAllTimers()
   stopPanInertia()
-  stopAmbientAudio()
   window.removeEventListener('resize', resizeParticleCanvas)
   if (particleRafId) {
     cancelAnimationFrame(particleRafId)
     particleRafId = null
-  }
-  if (webAudioCtx && webAudioCtx.state !== 'closed') {
-    webAudioCtx.close().catch(() => {})
   }
 })
 </script>
@@ -1801,6 +1974,7 @@ onUnmounted(() => {
     @pointermove="handleViewportPointerMove"
     @pointerup="handleViewportPointerUp"
     @pointercancel="handleViewportPointerUp"
+    @click="introBurstActive ? skipIntroBurst() : null"
     @wheel.passive="handleWheelHorizontal"
   >
     <!-- NỀN ĐÊM BỤI SAO & VÒM CHÂN TRỜI ĐỒNG BỘ VỚI CÂY THÔNG HẠT 3D BÊN NGOÀI -->
@@ -2050,7 +2224,8 @@ onUnmounted(() => {
         <transition name="info-card-fade">
           <div
             v-if="stage === 'preview'"
-            class="letter-info-card absolute bottom-[calc(50%+var(--env-h)*0.5+22px)] left-1/2 -translate-x-1/2 w-[var(--env-w)] rounded-2xl px-5 py-4 sm:px-6 sm:py-5 z-20"
+            class="letter-info-card letter-burst-reveal absolute bottom-[calc(50%+var(--env-h)*0.5+22px)] left-1/2 -translate-x-1/2 w-[var(--env-w)] rounded-2xl px-5 py-4 sm:px-6 sm:py-5 z-20"
+            :class="{ 'is-waiting': !envelopeRevealReady }"
           >
             <div class="flex items-start justify-between gap-3">
               <div class="min-w-0">
@@ -2084,12 +2259,13 @@ onUnmounted(() => {
 
         <!-- 2. CỤM PHONG BÌ 3D (LẬT 180°, VỠ SÁP, MỞ NẮP GINGHAM, TRƯỢT THƯ & TRÔI LÀM NỀN) -->
         <div
-          class="envelope-stage-wrapper"
+          class="envelope-stage-wrapper letter-burst-reveal"
           :class="{
             'is-preview': stage === 'preview',
             'is-drifted': envelopeDrifted,
+            'is-waiting': !envelopeRevealReady,
           }"
-          @click="stage === 'preview' ? startOpeningSequence() : null"
+          @click="stage === 'preview' ? (introBurstActive ? skipIntroBurst() : startOpeningSequence()) : null"
         >
           <div
             class="envelope-3d-shell"
@@ -2236,7 +2412,8 @@ onUnmounted(() => {
         <transition name="fade-slide">
           <p
             v-if="stage === 'preview'"
-            class="letter-tap-hint absolute top-[calc(50%+var(--env-h)*0.5+24px)] left-1/2 -translate-x-1/2 whitespace-nowrap text-xs font-medium tracking-wide"
+            class="letter-tap-hint letter-burst-reveal absolute top-[calc(50%+var(--env-h)*0.5+24px)] left-1/2 -translate-x-1/2 whitespace-nowrap text-xs font-medium tracking-wide"
+            :class="{ 'is-waiting': !envelopeRevealReady }"
           >
             {{ uiText.tapToOpen }}
           </p>
@@ -2364,7 +2541,7 @@ onUnmounted(() => {
             <!-- NỘI DUNG CHỮ VIẾT TAY (MỖI KÝ TỰ LÀ 1 SPAN ĐỂ KHÓA CHÍNH XÁC TỌA ĐỘ NGÒI BÚT) -->
             <div class="letter-ink-body relative z-10 flex flex-col justify-between h-full">
               <!-- 1. Ngày tháng căn lề trên bên phải -->
-              <div class="text-right mb-4 sm:mb-5">
+              <div class="text-right mb-2.5 sm:mb-3">
                 <span class="font-letterInk text-[15px] sm:text-[17px] tracking-wide">
                   <span
                     v-for="ch in tokenizedLetter.dateChars"
@@ -2376,12 +2553,26 @@ onUnmounted(() => {
                 </span>
               </div>
 
+              <!-- 1b. Lời chào người nhận căn lề trái -->
+              <p
+                v-if="tokenizedLetter.greetingChars.length"
+                class="font-letterInk text-[19px] sm:text-[21px] text-left mb-2 sm:mb-2.5"
+              >
+                <span
+                  v-for="ch in tokenizedLetter.greetingChars"
+                  :key="ch.idx"
+                  :ref="(el) => setCharRef(ch.idx, el)"
+                  class="ink-char"
+                  :class="ch.idx < revealedCount ? 'is-inked' : 'is-pending'"
+                >{{ ch.char }}</span>
+              </p>
+
               <!-- 2. Các đoạn nội dung chính căn trái -->
-              <div class="space-y-3 sm:space-y-3.5 flex-1">
+              <div class="space-y-2.5 sm:space-y-3 flex-1">
                 <p
                   v-for="block in tokenizedLetter.paragraphBlocks"
                   :key="block.id"
-                  class="font-letterInk text-[18px] sm:text-[20px] leading-[1.52] text-left"
+                  class="font-letterInk text-[18px] sm:text-[20px] leading-[1.48] text-left"
                 >
                   <span
                     v-for="ch in block.chars"
@@ -2393,9 +2584,9 @@ onUnmounted(() => {
                 </p>
               </div>
 
-              <!-- 3. Chữ ký căn lề dưới bên phải -->
-              <div class="text-right mt-5 sm:mt-6 pt-1">
-                <span class="font-letterInk text-[19px] sm:text-[22px]">
+              <!-- 3. Chữ ký & tên người gửi căn lề dưới bên phải -->
+              <div class="text-right mt-4 sm:mt-5 pt-1">
+                <div class="font-letterInk text-[18px] sm:text-[20px]">
                   <span
                     v-for="ch in tokenizedLetter.signatureChars"
                     :key="ch.idx"
@@ -2403,7 +2594,19 @@ onUnmounted(() => {
                     class="ink-char"
                     :class="ch.idx < revealedCount ? 'is-inked' : 'is-pending'"
                   >{{ ch.char }}</span>
-                </span>
+                </div>
+                <div
+                  v-if="tokenizedLetter.senderChars.length"
+                  class="font-letterInk text-[20px] sm:text-[23px] mt-0.5"
+                >
+                  <span
+                    v-for="ch in tokenizedLetter.senderChars"
+                    :key="ch.idx"
+                    :ref="(el) => setCharRef(ch.idx, el)"
+                    class="ink-char"
+                    :class="ch.idx < revealedCount ? 'is-inked' : 'is-pending'"
+                  >{{ ch.char }}</span>
+                </div>
               </div>
             </div>
 
@@ -2964,6 +3167,25 @@ onUnmounted(() => {
   color: #f3f7ff;
   text-shadow: 0 2px 10px rgba(4, 10, 26, 0.68);
   animation: gentlePulse 2.4s ease-in-out infinite;
+}
+
+.letter-burst-reveal {
+  transition: opacity 0.55s ease, transform 0.65s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.letter-burst-reveal.is-waiting {
+  opacity: 0 !important;
+  pointer-events: none;
+  animation: none !important;
+  transform: scale(0.95);
+}
+
+.letter-info-card.letter-burst-reveal.is-waiting {
+  transform: translate(-50%, 10px) scale(0.96);
+}
+
+.letter-tap-hint.letter-burst-reveal.is-waiting {
+  transform: translate(-50%, 6px);
 }
 
 /* ============================================================================

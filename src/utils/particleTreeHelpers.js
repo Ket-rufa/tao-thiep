@@ -467,11 +467,23 @@ export function sampleTextToParticles(
       positions[i * 3 + 2] = (Math.random() - 0.5) * 0.14
       tmp.copy(mainCol).lerp(accentCol, Math.random() * 0.6)
     } else {
-      // 12% hạt tạo dải bụi sao mờ bay nhẹ quanh dòng chữ
-      positions[i * 3] = (Math.random() - 0.5) * (targetMaxW * 1.12)
-      positions[i * 3 + 1] = centerY + (Math.random() - 0.5) * 2.2
-      positions[i * 3 + 2] = (Math.random() - 0.5) * 2.0
-      tmp.copy(accentCol).lerp(mainCol, 0.35)
+      // 12% hạt tán xạ mềm dạng đám mây elip (Gaussian), tan dần tự nhiên ra không gian đêm thay vì bị cắt thành khung chữ nhật
+      const u1 = Math.max(1e-4, Math.random())
+      const u2 = Math.random()
+      const gX = Math.sqrt(-2 * Math.log(u1)) * Math.cos(Math.PI * 2 * u2)
+      const gY = Math.sqrt(-2 * Math.log(u1)) * Math.sin(Math.PI * 2 * u2)
+      const u3 = Math.max(1e-4, Math.random())
+      const u4 = Math.random()
+      const gZ = Math.sqrt(-2 * Math.log(u3)) * Math.cos(Math.PI * 2 * u4)
+
+      const spreadX = targetMaxW * 0.48
+      const spreadY = isMobile ? 1.45 : 1.75
+      positions[i * 3] = THREE.MathUtils.clamp(gX * spreadX, -targetMaxW * 1.25, targetMaxW * 1.25)
+      positions[i * 3 + 1] = centerY + THREE.MathUtils.clamp(gY * spreadY, -2.5, 3.6)
+      positions[i * 3 + 2] = gZ * 1.45
+      // Pha dịu bớt độ sáng của hạt xa tâm để chữ luôn nổi bật tự nhiên
+      const distNorm = Math.min(1, Math.hypot(gX * 0.45, gY * 0.45))
+      tmp.copy(accentCol).lerp(mainCol, 0.35 * (1 - distNorm * 0.6))
     }
 
     colors[i * 3] = tmp.r
@@ -788,62 +800,86 @@ export function buildGlowingGiftBox() {
 }
 
 /**
- * Dựng nơ ruy-băng hồng phát sáng 3D đặt trên đỉnh cây thông cho chủ đề 'rose_stardust'
+ * Dựng trái tim hạt bụi sao 3D hồng-trắng phát sáng đặt trên đỉnh cây thông cho chủ đề 'rose_stardust'
+ * (đồng bộ hoàn toàn chất liệu hạt phát sáng với khối Trái tim 3D biến hình)
  */
 export function buildPinkRibbonBowTopper(glowTex) {
   const group = new THREE.Group()
 
-  const bowMat = new THREE.MeshStandardMaterial({
-    color: 0xffbfd9,
-    emissive: 0xff7eb3,
-    emissiveIntensity: 1.08,
-    roughness: 0.25,
-    metalness: 0.22,
+  const count = 520
+  const scale = 0.0155
+  const positions = new Float32Array(count * 3)
+  const colors = new Float32Array(count * 3)
+
+  const roseCore = new THREE.Color('#ff8fb8')
+  const warmWhite = new THREE.Color('#fff5f9')
+  const deepRose = new THREE.Color('#e65a8d')
+  const tmp = new THREE.Color()
+
+  for (let i = 0; i < count; i++) {
+    const t = Math.random() * Math.PI * 2
+    const hx = 16 * Math.pow(Math.sin(t), 3)
+    const hy = 13 * Math.cos(t) - 5 * Math.cos(2 * t) - 2 * Math.cos(3 * t) - Math.cos(4 * t)
+
+    // 72% hạt tạo viền mặt trái tim sắc nét, 28% hạt rải đầy lõi 3D lấp lánh
+    const isShell = Math.random() < 0.72
+    const fill = isShell ? 0.78 + Math.pow(Math.random(), 0.45) * 0.22 : Math.pow(Math.random(), 0.65) * 0.8
+    // Vuốt độ dày trục Z về 0 ở sát mép để nhìn từ góc nghiêng vẫn tròn đầy, không bị tách đôi
+    const maxZ = Math.sqrt(Math.max(0, 1 - fill * fill)) * 6.0
+    const zSign = Math.random() < 0.5 ? -1 : 1
+    const hz = isShell ? zSign * maxZ * (0.4 + Math.random() * 0.6) : (Math.random() - 0.5) * maxZ * 1.4
+
+    positions[i * 3] = hx * fill * scale
+    positions[i * 3 + 1] = hy * fill * scale + 0.04
+    positions[i * 3 + 2] = hz * scale
+
+    const rnd = Math.random()
+    if (rnd < 0.54) {
+      tmp.copy(roseCore).lerp(warmWhite, Math.random() * 0.65)
+    } else if (rnd < 0.86) {
+      tmp.copy(deepRose).lerp(roseCore, Math.random() * 0.55)
+    } else {
+      tmp.copy(warmWhite)
+    }
+    colors[i * 3] = tmp.r
+    colors[i * 3 + 1] = tmp.g
+    colors[i * 3 + 2] = tmp.b
+  }
+
+  const heartGeo = new THREE.BufferGeometry()
+  heartGeo.setAttribute('position', new THREE.BufferAttribute(positions, 3))
+  heartGeo.setAttribute('color', new THREE.BufferAttribute(colors, 3))
+
+  const heartMat = new THREE.PointsMaterial({
+    map: glowTex,
+    size: 0.068,
+    vertexColors: true,
+    transparent: true,
+    opacity: 0.94,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    sizeAttenuation: true,
     toneMapped: false,
   })
 
-  // Hai cánh nơ cong 3D đối xứng bằng CatmullRomCurve3 + TubeGeometry
-  ;[-1, 1].forEach((side) => {
-    const loopCurve = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(0, 0, 0),
-      new THREE.Vector3(side * 0.13, 0.14, 0.04),
-      new THREE.Vector3(side * 0.26, 0.08, 0.01),
-      new THREE.Vector3(side * 0.22, -0.07, -0.03),
-      new THREE.Vector3(side * 0.09, -0.05, -0.01),
-      new THREE.Vector3(0, 0, 0),
-    ])
-    const loopMesh = new THREE.Mesh(new THREE.TubeGeometry(loopCurve, 28, 0.034, 10, false), bowMat)
-    group.add(loopMesh)
+  const heartPoints = new THREE.Points(heartGeo, heartMat)
+  group.add(heartPoints)
 
-    // Hai dải đuôi nơ buông mềm hai bên
-    const tailCurve = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(side * 0.02, -0.02, 0.01),
-      new THREE.Vector3(side * 0.09, -0.14, 0.04),
-      new THREE.Vector3(side * 0.16, -0.27, 0.02),
-    ])
-    const tailMesh = new THREE.Mesh(new THREE.TubeGeometry(tailCurve, 16, 0.024, 8, false), bowMat)
-    group.add(tailMesh)
-  })
-
-  // Nút thắt ở giữa nơ
-  const knot = new THREE.Mesh(new THREE.SphereGeometry(0.058, 16, 14), bowMat)
-  knot.scale.set(1.1, 0.9, 0.9)
-  group.add(knot)
-
-  // Quầng sáng hồng dịu nhỏ gọn quanh nơ (không gây lóa màn hình)
+  // Quầng sáng hồng dịu nhỏ gọn quanh trái tim hạt (không gây lóa màn hình)
   const haloMat = new THREE.SpriteMaterial({
     map: glowTex,
     color: 0xffa0c8,
     transparent: true,
-    opacity: 0.36,
+    opacity: 0.34,
     blending: THREE.AdditiveBlending,
     depthWrite: false,
   })
   const halo = new THREE.Sprite(haloMat)
+  halo.position.y = 0.04
   halo.scale.set(0.95, 0.95, 1)
   group.add(halo)
 
-  return { group, halo, haloMat, mat: bowMat }
+  return { group, halo, haloMat, mat: heartMat }
 }
 
 /**

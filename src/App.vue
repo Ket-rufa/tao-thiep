@@ -13,13 +13,14 @@ const initialIsLetterView =
 
 // Trạng thái màn hình chính (Cây thông hạt 3D biến hình) & màn mở thư tay 7 giai đoạn
 const showInteractiveLetter = ref(initialIsLetterView)
+const shouldPlayLetterIntro = ref(initialIsLetterView)
 const recipientName = ref('Bạn')
 const customMessage = ref(DEFAULT_MESSAGE)
 const hasUnlockedAudio = ref(false)
 const particleTreeRef = ref(null)
 
-// Âm thanh hộp nhạc Giáng Sinh tích hợp bằng Web Audio API
-const { isMusicPlaying, startMusic, stopMusic, toggleMusic } = useChristmasAudio()
+// Âm thanh nền YouTube dùng chung toàn ứng dụng (bắt đầu từ 1:25)
+const { isMusicPlaying, preloadMusic, startMusic, toggleMusic } = useChristmasAudio()
 
 const isDefaultMessage = computed(() => !customMessage.value.trim())
 
@@ -30,10 +31,11 @@ function parseUrlParams() {
   const viewParam = params.get('view')?.trim()
   recipientName.value = toParam || 'Bạn'
   customMessage.value = msgParam || DEFAULT_MESSAGE
-  showInteractiveLetter.value = viewParam === 'letter'
-  if (showInteractiveLetter.value) {
-    stopMusic()
+  const nextIsLetter = viewParam === 'letter'
+  if (nextIsLetter && !showInteractiveLetter.value) {
+    shouldPlayLetterIntro.value = true
   }
+  showInteractiveLetter.value = nextIsLetter
 }
 
 function updateViewQueryParam(openLetter, pushHistory = true) {
@@ -66,7 +68,7 @@ function handleToggleMusic() {
 }
 
 function handleOpenHandwrittenLetter() {
-  stopMusic()
+  shouldPlayLetterIntro.value = false
   showInteractiveLetter.value = true
   updateViewQueryParam(true, true)
 }
@@ -79,11 +81,16 @@ function handleCloseLetter() {
 
 onMounted(() => {
   parseUrlParams()
+  preloadMusic()
   window.addEventListener('popstate', parseUrlParams)
+  window.addEventListener('pointerdown', unlockAudioOnFirstGesture, { once: true })
+  window.addEventListener('keydown', unlockAudioOnFirstGesture, { once: true })
 })
 
 onUnmounted(() => {
   window.removeEventListener('popstate', parseUrlParams)
+  window.removeEventListener('pointerdown', unlockAudioOnFirstGesture)
+  window.removeEventListener('keydown', unlockAudioOnFirstGesture)
 })
 </script>
 
@@ -109,6 +116,7 @@ onUnmounted(() => {
           :initial-message="isDefaultMessage ? '' : customMessage"
           initial-theme="pastel"
           :show-back-button="true"
+          :play-intro-burst="shouldPlayLetterIntro"
           @close="handleCloseLetter"
         />
       </div>

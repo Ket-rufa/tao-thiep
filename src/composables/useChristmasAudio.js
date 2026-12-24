@@ -1,227 +1,246 @@
-import { ref, onUnmounted } from 'vue'
+import { ref } from 'vue'
 
 /**
- * Composable tạo nhạc nền hộp nhạc Giáng Sinh êm dịu bằng Web Audio API
- * (Không phụ thuộc file MP3 bên ngoài, hoạt động mượt mà và xử lý tốt chính sách autoplay).
+ * ============================================================================
+ * CẤU HÌNH NHẠC NỀN YOUTUBE DÙNG CHUNG CHO CẢ CÂY THÔNG 3D & THƯ TAY
+ * ============================================================================
  */
+export const BACKGROUND_MUSIC_CONFIG = {
+  youtubeVideoId: 'm6F06TdU51Y',
+  startSeconds: 85, // 1:25
+  volume: 75,
+}
+
+// Trạng thái singleton dùng chung giữa App.vue, ParticleChristmasTree và InteractiveLetter
+const isMusicPlaying = ref(false)
+let ytPlayer = null
+let ytReady = false
+let ytLoadingPromise = null
+let ytDesiredPlaying = false
+let userExplicitlyMuted = false
+let sfxAudioCtx = null
+
+function ensureYouTubeContainer() {
+  let host = document.getElementById('yt-bg-music-host')
+  if (!host) {
+    host = document.createElement('div')
+    host.id = 'yt-bg-music-host'
+    host.setAttribute('aria-hidden', 'true')
+    host.style.cssText =
+      'position:fixed;width:1px;height:1px;left:-9999px;top:-9999px;overflow:hidden;pointer-events:none;opacity:0;'
+    document.body.appendChild(host)
+  }
+  return host
+}
+
+function loadYouTubeIframeApi() {
+  if (typeof window === 'undefined') return Promise.resolve(null)
+  if (window.YT && typeof window.YT.Player === 'function') {
+    return Promise.resolve(window.YT)
+  }
+  if (ytLoadingPromise) return ytLoadingPromise
+
+  ytLoadingPromise = new Promise((resolve) => {
+    const prevCallback = window.onYouTubeIframeAPIReady
+    window.onYouTubeIframeAPIReady = () => {
+      if (typeof prevCallback === 'function') prevCallback()
+      resolve(window.YT)
+    }
+
+    const existingScript = document.querySelector('script[src="https://www.youtube.com/iframe_api"]')
+    if (!existingScript) {
+      const script = document.createElement('script')
+      script.src = 'https://www.youtube.com/iframe_api'
+      script.async = true
+      script.onerror = () => resolve(null)
+      document.head.appendChild(script)
+    }
+  })
+
+  return ytLoadingPromise
+}
+
+function playFromConfiguredStart() {
+  if (!ytPlayer || !ytReady) return
+  try {
+    const current = typeof ytPlayer.getCurrentTime === 'function' ? ytPlayer.getCurrentTime() : 0
+    if (current < BACKGROUND_MUSIC_CONFIG.startSeconds - 0.5) {
+      ytPlayer.seekTo(BACKGROUND_MUSIC_CONFIG.startSeconds, true)
+    }
+    ytPlayer.setVolume(BACKGROUND_MUSIC_CONFIG.volume)
+    if (typeof ytPlayer.unMute === 'function') ytPlayer.unMute()
+    ytPlayer.playVideo()
+  } catch {
+    // Bỏ qua nếu trình duyệt chặn phát tự động trước tương tác người dùng
+  }
+}
+
+function ensureYouTubePlayer() {
+  if (ytPlayer) return
+  const host = ensureYouTubeContainer()
+  loadYouTubeIframeApi().then((YT) => {
+    if (!YT || !YT.Player || ytPlayer) return
+    ytPlayer = new YT.Player(host, {
+      height: '1',
+      width: '1',
+      videoId: BACKGROUND_MUSIC_CONFIG.youtubeVideoId,
+      playerVars: {
+        autoplay: 0,
+        controls: 0,
+        disablekb: 1,
+        fs: 0,
+        modestbranding: 1,
+        playsinline: 1,
+        rel: 0,
+        start: BACKGROUND_MUSIC_CONFIG.startSeconds,
+      },
+      events: {
+        onReady: (event) => {
+          ytReady = true
+          try {
+            event.target.setVolume(BACKGROUND_MUSIC_CONFIG.volume)
+            event.target.seekTo(BACKGROUND_MUSIC_CONFIG.startSeconds, true)
+          } catch {
+            // Bỏ qua
+          }
+          if (ytDesiredPlaying && !userExplicitlyMuted) {
+            playFromConfiguredStart()
+          }
+        },
+        onStateChange: (event) => {
+          const state = event.data
+          if (state === YT.PlayerState.PLAYING) {
+            isMusicPlaying.value = true
+          } else if (state === YT.PlayerState.PAUSED) {
+            isMusicPlaying.value = false
+          } else if (state === YT.PlayerState.ENDED) {
+            // Hết bài tự quay lại đúng đoạn 1:25 để phát lặp liền mạch
+            if (ytDesiredPlaying && !userExplicitlyMuted) {
+              try {
+                event.target.seekTo(BACKGROUND_MUSIC_CONFIG.startSeconds, true)
+                event.target.playVideo()
+              } catch {
+                // Bỏ qua
+              }
+            } else {
+              isMusicPlaying.value = false
+            }
+          }
+        },
+      },
+    })
+  })
+}
+
+// ============================================================================
+// HIỆU ỨNG ÂM THANH PHỤ (WEB AUDIO) ĐỂ GIỮ TƯƠNG THÍCH CHO CÁC COMPONENT KHÁC
+// ============================================================================
+const NOTE_FREQ = {
+  C4: 261.63,
+  G4: 392.0,
+  A4: 440.0,
+  C5: 523.25,
+  E5: 659.25,
+  G5: 783.99,
+  A5: 880.0,
+}
+
+function ensureSfxContext() {
+  if (!sfxAudioCtx) {
+    const AudioContextClass = window.AudioContext || window.webkitAudioContext
+    sfxAudioCtx = new AudioContextClass()
+  }
+  if (sfxAudioCtx.state === 'suspended') {
+    sfxAudioCtx.resume()
+  }
+}
+
+function playMusicBoxNote(freq, startTime, duration, volume = 0.2) {
+  if (!sfxAudioCtx) return
+  const osc = sfxAudioCtx.createOscillator()
+  const gain = sfxAudioCtx.createGain()
+  osc.type = 'triangle'
+  osc.frequency.setValueAtTime(freq, startTime)
+  gain.gain.setValueAtTime(0.0001, startTime)
+  gain.gain.linearRampToValueAtTime(volume, startTime + 0.02)
+  gain.gain.exponentialRampToValueAtTime(0.0001, startTime + duration)
+  osc.connect(gain)
+  gain.connect(sfxAudioCtx.destination)
+  osc.start(startTime)
+  osc.stop(startTime + duration + 0.05)
+}
+
 export function useChristmasAudio() {
-  const isMusicPlaying = ref(false)
-  let audioCtx = null
-  let masterGain = null
-  let schedulerTimer = null
-  let stepIndex = 0
-
-  // Chuyển đổi tên nốt nhạc sang tần số Hz
-  const NOTE_FREQ = {
-    C3: 130.81, D3: 146.83, E3: 164.81, F3: 174.61, G3: 196.0, A3: 220.0, B3: 246.94,
-    C4: 261.63, D4: 293.66, E4: 329.63, F4: 349.23, G4: 392.0, A4: 440.0, B4: 493.88,
-    C5: 523.25, D5: 587.33, E5: 659.25, F5: 698.46, G5: 783.99, A5: 880.0,
+  function preloadMusic() {
+    ensureYouTubePlayer()
   }
 
-  // Giai điệu hộp nhạc "Đêm Thánh Vô Cùng" (Silent Night) nhịp 3/8 chậm ấm áp
-  // Mỗi phần tử: [nốt giai điệu, nốt bè trầm, độ dài (theo đơn vị beat)]
-  const MELODY_SEQUENCE = [
-    ['G4', 'C3', 1.5], ['A4', null, 0.5], ['G4', 'G3', 1], ['E4', 'C4', 3],
-    ['G4', 'C3', 1.5], ['A4', null, 0.5], ['G4', 'G3', 1], ['E4', 'C4', 3],
-    ['D5', 'G3', 2], ['D5', 'B3', 1], ['B4', 'G3', 3],
-    ['C5', 'C3', 2], ['C5', 'G3', 1], ['G4', 'E3', 3],
-
-    ['A4', 'F3', 2], ['A4', 'C4', 1], ['C5', 'F3', 1.5], ['B4', null, 0.5], ['A4', 'C4', 1],
-    ['G4', 'C3', 1.5], ['A4', null, 0.5], ['G4', 'G3', 1], ['E4', 'C4', 3],
-    ['A4', 'F3', 2], ['A4', 'C4', 1], ['C5', 'F3', 1.5], ['B4', null, 0.5], ['A4', 'C4', 1],
-    ['G4', 'C3', 1.5], ['A4', null, 0.5], ['G4', 'G3', 1], ['E4', 'C4', 3],
-
-    ['D5', 'G3', 2], ['D5', 'B3', 1], ['F5', 'G3', 1.5], ['D5', null, 0.5], ['B4', 'D4', 1],
-    ['C5', 'C3', 3], ['E5', 'G3', 3],
-    ['C5', 'C3', 1.5], ['G4', null, 0.5], ['E4', 'G3', 1],
-    ['G4', 'G3', 1.5], ['F4', null, 0.5], ['D4', 'B3', 1], ['C4', 'C3', 4],
-  ]
-
-  function ensureContext() {
-    if (!audioCtx) {
-      const AudioContextClass = window.AudioContext || window.webkitAudioContext
-      audioCtx = new AudioContextClass()
-
-      masterGain = audioCtx.createGain()
-      masterGain.gain.value = 0.24
-
-      // Bộ lọc ấm áp giảm độ gắt của tần số cao
-      const warmFilter = audioCtx.createBiquadFilter()
-      warmFilter.type = 'lowpass'
-      warmFilter.frequency.value = 2600
-
-      // Hiệu ứng vang không gian nhẹ như hộp nhạc giữa đêm đông
-      const delayNode = audioCtx.createDelay(1.0)
-      delayNode.delayTime.value = 0.36
-      const delayFeedback = audioCtx.createGain()
-      delayFeedback.gain.value = 0.28
-      const delayWet = audioCtx.createGain()
-      delayWet.gain.value = 0.3
-
-      masterGain.connect(warmFilter)
-      warmFilter.connect(audioCtx.destination)
-
-      warmFilter.connect(delayNode)
-      delayNode.connect(delayFeedback)
-      delayFeedback.connect(delayNode)
-      delayNode.connect(delayWet)
-      delayWet.connect(audioCtx.destination)
+  function startMusic(forceUnmute = false) {
+    if (forceUnmute) {
+      userExplicitlyMuted = false
+    } else if (userExplicitlyMuted) {
+      return
     }
-
-    if (audioCtx.state === 'suspended') {
-      audioCtx.resume()
-    }
-  }
-
-  // Phát một tiếng chuông hộp nhạc tinh tế
-  function playMusicBoxNote(freq, startTime, duration, volume = 0.26, isBass = false) {
-    if (!audioCtx || !masterGain) return
-
-    const osc = audioCtx.createOscillator()
-    const overtone = audioCtx.createOscillator()
-    const noteGain = audioCtx.createGain()
-
-    osc.type = isBass ? 'sine' : 'triangle'
-    osc.frequency.setValueAtTime(freq, startTime)
-
-    // Họa âm nhẹ tạo độ lấp lánh của hộp nhạc kim loại
-    overtone.type = 'sine'
-    overtone.frequency.setValueAtTime(freq * 2, startTime)
-
-    const overtoneGain = audioCtx.createGain()
-    overtoneGain.gain.setValueAtTime(isBass ? 0.02 : 0.08, startTime)
-    overtoneGain.gain.exponentialRampToValueAtTime(0.0001, startTime + duration * 0.6)
-
-    noteGain.gain.setValueAtTime(0.0001, startTime)
-    noteGain.gain.linearRampToValueAtTime(volume, startTime + 0.02)
-    noteGain.gain.exponentialRampToValueAtTime(0.0001, startTime + duration)
-
-    osc.connect(noteGain)
-    overtone.connect(overtoneGain)
-    overtoneGain.connect(noteGain)
-    noteGain.connect(masterGain)
-
-    osc.start(startTime)
-    overtone.start(startTime)
-    osc.stop(startTime + duration + 0.05)
-    overtone.stop(startTime + duration + 0.05)
-  }
-
-  function scheduleNextStep() {
-    if (!isMusicPlaying.value || !audioCtx) return
-
-    const [melodyNote, bassNote, beats] = MELODY_SEQUENCE[stepIndex]
-    const beatMs = 460
-    const durationSec = (beats * beatMs) / 1000
-    const now = audioCtx.currentTime + 0.03
-
-    if (melodyNote && NOTE_FREQ[melodyNote]) {
-      playMusicBoxNote(NOTE_FREQ[melodyNote], now, Math.max(durationSec * 1.4, 0.9), 0.28, false)
-    }
-    if (bassNote && NOTE_FREQ[bassNote]) {
-      playMusicBoxNote(NOTE_FREQ[bassNote], now, Math.max(durationSec * 1.6, 1.3), 0.14, true)
-    }
-
-    stepIndex = (stepIndex + 1) % MELODY_SEQUENCE.length
-    schedulerTimer = window.setTimeout(scheduleNextStep, beats * beatMs)
-  }
-
-  function startMusic() {
-    ensureContext()
-    if (isMusicPlaying.value) return
+    ytDesiredPlaying = true
     isMusicPlaying.value = true
-    scheduleNextStep()
+    ensureYouTubePlayer()
+    if (ytReady) {
+      playFromConfiguredStart()
+    }
   }
 
-  function stopMusic() {
+  function stopMusic(isManualMute = false) {
+    if (isManualMute) {
+      userExplicitlyMuted = true
+    }
+    ytDesiredPlaying = false
     isMusicPlaying.value = false
-    if (schedulerTimer) {
-      clearTimeout(schedulerTimer)
-      schedulerTimer = null
+    if (ytPlayer && ytReady && typeof ytPlayer.pauseVideo === 'function') {
+      try {
+        ytPlayer.pauseVideo()
+      } catch {
+        // Bỏ qua
+      }
     }
   }
 
   function toggleMusic() {
     if (isMusicPlaying.value) {
-      stopMusic()
+      stopMusic(true)
     } else {
-      startMusic()
+      startMusic(true)
     }
   }
 
-  // Hiệu ứng âm thanh lấp lánh khi chạm nhân vật hoặc mở quà
   function playSparkleChime() {
     try {
-      ensureContext()
+      ensureSfxContext()
       const chimeNotes = ['C5', 'E5', 'G5', 'A5']
-      const now = audioCtx.currentTime + 0.02
+      const now = sfxAudioCtx.currentTime + 0.02
       chimeNotes.forEach((note, idx) => {
-        playMusicBoxNote(NOTE_FREQ[note], now + idx * 0.075, 0.9, 0.18, false)
+        playMusicBoxNote(NOTE_FREQ[note], now + idx * 0.075, 0.9, 0.14)
       })
     } catch {
-      // Bỏ qua nếu trình duyệt chặn âm thanh trước tương tác
+      // Bỏ qua nếu trình duyệt chặn âm thanh
     }
   }
 
-  // Hiệu ứng âm thanh "bùm" lễ hội ấm áp kèm chuông ngân khi chạm nổ cây thông
   function playBoomChime() {
     try {
-      ensureContext()
-      const now = audioCtx.currentTime + 0.01
-
-      // Tiếng nổ trầm ấm mềm (sub-pop)
-      const boomOsc = audioCtx.createOscillator()
-      const boomGain = audioCtx.createGain()
-      boomOsc.type = 'sine'
-      boomOsc.frequency.setValueAtTime(155, now)
-      boomOsc.frequency.exponentialRampToValueAtTime(38, now + 0.28)
-      boomGain.gain.setValueAtTime(0.001, now)
-      boomGain.gain.linearRampToValueAtTime(0.45, now + 0.02)
-      boomGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.36)
-      boomOsc.connect(boomGain)
-      boomGain.connect(masterGain)
-      boomOsc.start(now)
-      boomOsc.stop(now + 0.38)
-
-      // Tiếng nổ lách tách nhẹ của pháo giấy (white noise qua bandpass)
-      const bufSize = Math.floor(audioCtx.sampleRate * 0.22)
-      const noiseBuf = audioCtx.createBuffer(1, bufSize, audioCtx.sampleRate)
-      const data = noiseBuf.getChannelData(0)
-      for (let i = 0; i < bufSize; i++) {
-        data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (bufSize * 0.32))
-      }
-      const noiseSrc = audioCtx.createBufferSource()
-      noiseSrc.buffer = noiseBuf
-      const band = audioCtx.createBiquadFilter()
-      band.type = 'bandpass'
-      band.frequency.value = 1400
-      const noiseGain = audioCtx.createGain()
-      noiseGain.gain.setValueAtTime(0.32, now)
-      noiseGain.gain.exponentialRampToValueAtTime(0.001, now + 0.22)
-      noiseSrc.connect(band)
-      band.connect(noiseGain)
-      noiseGain.connect(masterGain)
-      noiseSrc.start(now)
-
-      // Chuỗi chuông lấp lánh ngân lên ngay sau tiếng nổ
+      ensureSfxContext()
+      const now = sfxAudioCtx.currentTime + 0.01
       const fanfare = ['C4', 'G4', 'C5', 'E5', 'G5', 'A5']
       fanfare.forEach((note, idx) => {
-        playMusicBoxNote(NOTE_FREQ[note], now + 0.06 + idx * 0.065, 1.15, 0.22, false)
+        playMusicBoxNote(NOTE_FREQ[note], now + 0.06 + idx * 0.065, 1.15, 0.18)
       })
     } catch {
-      // Bỏ qua nếu trình duyệt chặn âm thanh trước tương tác
+      // Bỏ qua nếu trình duyệt chặn âm thanh
     }
   }
-
-  onUnmounted(() => {
-    stopMusic()
-    if (audioCtx && audioCtx.state !== 'closed') {
-      audioCtx.close()
-    }
-  })
 
   return {
     isMusicPlaying,
+    preloadMusic,
     startMusic,
     stopMusic,
     toggleMusic,
