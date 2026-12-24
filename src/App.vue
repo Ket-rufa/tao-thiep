@@ -3,6 +3,7 @@ import { ref, computed, onMounted, onUnmounted } from 'vue'
 import ParticleChristmasTree from './components/ParticleChristmasTree.vue'
 import InteractiveLetter from './components/InteractiveLetter.vue'
 import { useChristmasAudio } from './composables/useChristmasAudio.js'
+import { decodeSharePayload } from './utils/shareLinkCodec.js'
 
 const DEFAULT_MESSAGE = ''
 
@@ -24,11 +25,21 @@ const { isMusicPlaying, preloadMusic, startMusic, toggleMusic } = useChristmasAu
 
 const isDefaultMessage = computed(() => !customMessage.value.trim())
 
-function parseUrlParams() {
+async function parseUrlParams() {
   const params = new URLSearchParams(window.location.search)
-  const toParam = params.get('to')?.trim()
-  const msgParam = params.get('msg')?.trim()
   const viewParam = params.get('view')?.trim()
+  const packedToken = params.get('d')?.trim()
+  let toParam = params.get('to')?.trim()
+  let msgParam = params.get('msg')?.trim()
+
+  if (packedToken) {
+    const data = await decodeSharePayload(packedToken)
+    if (data && typeof data === 'object') {
+      toParam = data.t?.trim?.() || toParam
+      msgParam = data.m?.trim?.() || msgParam
+    }
+  }
+
   recipientName.value = toParam || 'Bạn'
   customMessage.value = msgParam || DEFAULT_MESSAGE
   const nextIsLetter = viewParam === 'letter'

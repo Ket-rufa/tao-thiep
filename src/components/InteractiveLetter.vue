@@ -1,6 +1,11 @@
 <script setup>
 import { ref, computed, watch, nextTick, onMounted, onUnmounted } from 'vue'
 import { useChristmasAudio } from '../composables/useChristmasAudio.js'
+import {
+  buildCompactSharePayload,
+  encodeSharePayload,
+  decodeSharePayload,
+} from '../utils/shareLinkCodec.js'
 
 /**
  * ============================================================================
@@ -1503,10 +1508,20 @@ function toggleTheme() {
   saveDraftToStorage()
 }
 
-// Tạo đường dẫn chia sẻ chứa đầy đủ nội dung tùy chỉnh (từ form nếu đang mở modal, hoặc từ thư hiện tại)
-const generatedShareUrl = computed(() => {
-  const url = new URL(`${window.location.origin}${window.location.pathname}`)
-  const src = showReplyModal.value
+const SHARE_DEFAULTS = {
+  recipientName: LETTER_CONFIG.recipientName,
+  senderName: LETTER_CONFIG.senderName,
+  dateText: LETTER_CONFIG.dateText,
+  postmarkDate: LETTER_CONFIG.postmarkDate,
+  msgText: LETTER_CONFIG.paragraphs.join('\n'),
+  signature: LETTER_CONFIG.signature,
+}
+
+const generatedShareUrl = ref('')
+let shareEncodeSeq = 0
+
+function getCurrentShareSource() {
+  return showReplyModal.value
     ? {
         recipientName: customForm.value.recipient.trim() || letterData.value.recipientName,
         senderName: customForm.value.sender.trim() || letterData.value.senderName,
@@ -1527,34 +1542,36 @@ const generatedShareUrl = computed(() => {
         theme: themeMode.value,
         photos: letterData.value.photos,
       }
+}
 
+async function refreshGeneratedShareUrl() {
+  const seq = ++shareEncodeSeq
+  const url = new URL(`${window.location.origin}${window.location.pathname}`)
   if (shareEntryMode.value === 'letter') {
     url.searchParams.set('view', 'letter')
   }
-  if (src.recipientName) url.searchParams.set('to', src.recipientName)
-  if (src.senderName) url.searchParams.set('from', src.senderName)
-  if (src.dateText) url.searchParams.set('date', src.dateText)
-  if (src.postmarkDate) url.searchParams.set('pm', src.postmarkDate)
-  if (src.msgText) url.searchParams.set('msg', src.msgText)
-  if (src.signature) url.searchParams.set('sig', src.signature)
-  if (src.theme && src.theme !== 'pastel') url.searchParams.set('theme', src.theme)
-
-  // Đính kèm các ảnh dùng URL công khai (https://...) để người nhận mở link cũng xem được
-  const externalPhotos = (src.photos || [])
-    .filter((p) => /^https?:\/\//i.test((p.imageUrl || '').trim()))
-    .slice(0, 4)
-    .map((p) => ({
-      u: p.imageUrl.trim(),
-      t: (p.title || '').trim(),
-      d: (p.date || '').trim(),
-      n: (p.note || '').trim(),
-    }))
-  if (externalPhotos.length) {
-    url.searchParams.set('photos', JSON.stringify(externalPhotos))
+  const payload = buildCompactSharePayload(getCurrentShareSource(), SHARE_DEFAULTS)
+  const encoded = await encodeSharePayload(payload)
+  if (seq !== shareEncodeSeq) return
+  if (encoded) {
+    url.searchParams.set('d', encoded)
   }
+  generatedShareUrl.value = url.toString()
+}
 
-  return url.toString()
-})
+watch(
+  () => [
+    showReplyModal.value,
+    shareEntryMode.value,
+    themeMode.value,
+    customForm.value,
+    letterData.value,
+  ],
+  () => {
+    refreshGeneratedShareUrl()
+  },
+  { deep: true }
+)
 
 const hasLocalUploadedPhotos = computed(() =>
   (showReplyModal.value ? customForm.value.photos : letterData.value.photos).some(
@@ -1563,6 +1580,9 @@ const hasLocalUploadedPhotos = computed(() =>
 )
 
 async function copyShareLink() {
+  if (!generatedShareUrl.value) {
+    await refreshGeneratedShareUrl()
+  }
   const shareUrl = generatedShareUrl.value
   try {
     await navigator.clipboard.writeText(shareUrl)
@@ -1612,8 +1632,72 @@ function saveDraftToStorage() {
   }
 }
 
-function hydrateLetterFromUrlOrStorage() {
+function applyParsedShareFields(fields) {
+  const next = createDefaultLetterData()
+  if (fields.to) next.recipientName = fields.to
+  if (fields.from) next.senderName = fields.from
+  if (fields.date) {
+    next.dateText = fields.date
+    next.dateTextEn = fields.date
+  }
+  if (fields.pm) next.postmarkDate = fields.pm
+  if (fields.msg) {
+    const lines = fields.msg
+      .split(/\n+/)
+      .map((s) => s.trim())
+      .filter(Boolean)
+    if (lines.length) {
+      next.paragraphs = lines
+      next.paragraphsEn = lines
+    }
+  }
+  if (fields.sig === 1 && fields.from) {
+    next.signature = fields.from
+    next.signatureEn = fields.from
+  } else if (typeof fields.sig === 'string' && fields.sig) {
+    next.signature = fields.sig
+    next.signatureEn = fields.sig
+  }
+  if (fields.theme === 'christmas' || fields.theme === 'pastel') {
+    themeMode.value = fields.theme
+  }
+  if (Array.isArray(fields.photos) && fields.photos.length) {
+    next.photos = fields.photos.slice(0, 6).map((item, idx) => ({
+      id: Date.now() + idx,
+      title: item.t || `Kỷ niệm ${idx + 1}`,
+      titleEn: item.t || `Memory ${idx + 1}`,
+      date: item.d || next.postmarkDate,
+      note: item.n || '',
+      noteEn: item.n || '',
+      imageUrl: item.u || '',
+      artTheme: ['twilight', 'cocoa', 'lanterns'][idx % 3],
+      resolvedImage:
+        (item.u || '').trim() || createPolaroidArtwork(['twilight', 'cocoa', 'lanterns'][idx % 3]),
+    }))
+  }
+  letterData.value = next
+}
+
+async function hydrateLetterFromUrlOrStorage() {
   const params = new URLSearchParams(window.location.search)
+  const packedToken = params.get('d')?.trim()
+  if (packedToken) {
+    const data = await decodeSharePayload(packedToken)
+    if (data && typeof data === 'object') {
+      applyParsedShareFields({
+        to: data.t?.trim?.(),
+        from: data.f?.trim?.(),
+        date: data.d?.trim?.(),
+        pm: data.p?.trim?.(),
+        msg: data.m?.trim?.(),
+        sig: data.s === 1 ? 1 : data.s?.trim?.(),
+        theme: data.h?.trim?.(),
+        photos: data.i,
+      })
+      return
+    }
+  }
+
   const hasCustomUrl = ['to', 'from', 'date', 'pm', 'msg', 'sig', 'theme', 'photos'].some((k) =>
     params.has(k)
   )
@@ -1809,32 +1893,28 @@ function removeCustomPhoto(index) {
   customForm.value.photos.splice(index, 1)
 }
 
-function syncAddressBarWithLetter(clearParams = false) {
+async function syncAddressBarWithLetter(clearParams = false) {
   const url = new URL(window.location.href)
-  ;['to', 'from', 'date', 'pm', 'msg', 'sig', 'theme', 'photos'].forEach((k) =>
+  ;['d', 'to', 'from', 'date', 'pm', 'msg', 'sig', 'theme', 'photos'].forEach((k) =>
     url.searchParams.delete(k)
   )
   if (!clearParams) {
-    url.searchParams.set('to', letterData.value.recipientName)
-    url.searchParams.set('from', letterData.value.senderName)
-    url.searchParams.set('date', letterData.value.dateText)
-    url.searchParams.set('pm', letterData.value.postmarkDate)
-    url.searchParams.set('msg', letterData.value.paragraphs.join('\n'))
-    url.searchParams.set('sig', letterData.value.signature)
-    if (themeMode.value !== 'pastel') {
-      url.searchParams.set('theme', themeMode.value)
-    }
-    const externalPhotos = letterData.value.photos
-      .filter((p) => /^https?:\/\//i.test((p.imageUrl || '').trim()))
-      .slice(0, 4)
-      .map((p) => ({
-        u: p.imageUrl.trim(),
-        t: (p.title || '').trim(),
-        d: (p.date || '').trim(),
-        n: (p.note || '').trim(),
-      }))
-    if (externalPhotos.length) {
-      url.searchParams.set('photos', JSON.stringify(externalPhotos))
+    const payload = buildCompactSharePayload(
+      {
+        recipientName: letterData.value.recipientName,
+        senderName: letterData.value.senderName,
+        dateText: letterData.value.dateText,
+        postmarkDate: letterData.value.postmarkDate,
+        msgText: letterData.value.paragraphs.join('\n'),
+        signature: letterData.value.signature,
+        theme: themeMode.value,
+        photos: letterData.value.photos,
+      },
+      SHARE_DEFAULTS
+    )
+    const encoded = await encodeSharePayload(payload)
+    if (encoded) {
+      url.searchParams.set('d', encoded)
     }
   }
   window.history.replaceState(window.history.state, '', `${url.pathname}${url.search}${url.hash}`)
@@ -1937,8 +2017,9 @@ watch(
   }
 )
 
-onMounted(() => {
-  hydrateLetterFromUrlOrStorage()
+onMounted(async () => {
+  await hydrateLetterFromUrlOrStorage()
+  refreshGeneratedShareUrl()
   resizeParticleCanvas()
   initAmbientFlakes()
   if (props.playIntroBurst) {
