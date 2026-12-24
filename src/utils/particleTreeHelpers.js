@@ -571,6 +571,8 @@ export function createMorphParticlesMaterial() {
       uPulsePos: { value: -1.0 },
       uPulseStrength: { value: 0.0 },
       uOpacity: { value: 1.0 },
+      uSizeScale: { value: 1.0 },
+      uIntensityScale: { value: 1.0 },
     },
     vertexShader: `
       attribute vec3 aColor;
@@ -582,6 +584,8 @@ export function createMorphParticlesMaterial() {
       uniform float uPixelRatio;
       uniform float uPulsePos;
       uniform float uPulseStrength;
+      uniform float uSizeScale;
+      uniform float uIntensityScale;
 
       varying vec3 vColor;
       varying float vAlpha;
@@ -596,12 +600,12 @@ export function createMorphParticlesMaterial() {
         float waveDist = abs(aHeight - uPulsePos);
         float waveBoost = smoothstep(0.24, 0.0, waveDist) * uPulseStrength;
 
-        float finalSize = aSize * (0.88 + twinkle * 0.22 + waveBoost * 0.45);
-        gl_PointSize = clamp(finalSize * uPixelRatio * (115.0 / dist), 1.6, 26.0);
+        float finalSize = aSize * uSizeScale * (0.88 + twinkle * 0.22 + waveBoost * 0.45);
+        gl_PointSize = clamp(finalSize * uPixelRatio * (115.0 / dist), 1.2, 26.0);
         gl_Position = projectionMatrix * mvPosition;
 
         // Cố tình kìm đỉnh sáng ở mức dịu mắt để không bao giờ gây lóa trắng
-        vColor = aColor * (0.85 + twinkle * 0.22 + waveBoost * 0.65);
+        vColor = aColor * uIntensityScale * (0.85 + twinkle * 0.22 + waveBoost * 0.65);
         vAlpha = (0.58 + twinkle * 0.36 + waveBoost * 0.2);
       }
     `,

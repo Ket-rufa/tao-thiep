@@ -1292,6 +1292,27 @@ function animate(nowMs) {
   const elapsed = nowMs / 1000
 
   if (morphMat) morphMat.uniforms.uTime.value = elapsed
+
+  // Tự động hạ kích thước hạt, độ sáng và bloom ở chế độ Chữ hạt (đặc biệt trên điện thoại) để chữ sắc nét, không bị chói lóa
+  const isTextMode = morphMode.value === 'text'
+  const targetSizeScale = isTextMode ? (isMobileViewport ? 0.56 : 0.74) : 1.0
+  const targetIntensityScale = isTextMode ? (isMobileViewport ? 0.58 : 0.76) : 1.0
+  const targetOpacity = isTextMode ? (isMobileViewport ? 0.78 : 0.88) : 1.0
+  const lerpK = Math.min(1, dt * 4.2)
+  if (morphMat) {
+    morphMat.uniforms.uSizeScale.value = THREE.MathUtils.lerp(morphMat.uniforms.uSizeScale.value, targetSizeScale, lerpK)
+    morphMat.uniforms.uIntensityScale.value = THREE.MathUtils.lerp(morphMat.uniforms.uIntensityScale.value, targetIntensityScale, lerpK)
+    morphMat.uniforms.uOpacity.value = THREE.MathUtils.lerp(morphMat.uniforms.uOpacity.value, targetOpacity, lerpK)
+  }
+  if (bloomPass) {
+    const targetBloomStrength = isTextMode ? (isMobileViewport ? 0.13 : 0.2) : isMobileViewport ? 0.24 : 0.32
+    const targetBloomRadius = isTextMode ? (isMobileViewport ? 0.22 : 0.28) : 0.35
+    const targetBloomThreshold = isTextMode ? (isMobileViewport ? 1.18 : 1.12) : 1.04
+    bloomPass.strength = THREE.MathUtils.lerp(bloomPass.strength, targetBloomStrength, lerpK)
+    bloomPass.radius = THREE.MathUtils.lerp(bloomPass.radius, targetBloomRadius, lerpK)
+    bloomPass.threshold = THREE.MathUtils.lerp(bloomPass.threshold, targetBloomThreshold, lerpK)
+  }
+
   if (groundDomeBundle) groundDomeBundle.mat.uniforms.uTime.value = elapsed
   if (auroraBundle) auroraBundle.auroraMat.uniforms.uTime.value = elapsed
   if (ornamentPoints) ornamentPoints.material.uniforms.uTime.value = elapsed
