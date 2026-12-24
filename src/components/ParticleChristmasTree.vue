@@ -415,7 +415,7 @@ function startMerryTitleReveal() {
           if (autoFlowActive && !props.paused && morphMode.value === 'tree' && !previewPhotoCard.value && !pendingLetterOpen) {
             setMorphMode('text', true)
           }
-        }, 5000)
+        }, 3000)
       }
     }
 
@@ -690,17 +690,6 @@ function applyThemeVisuals(theme) {
     spiralRibbonMat.color.set(theme === 'aurora' ? 0xa3f0ff : 0xffd2e6)
     spiralRibbonMat.emissive.set(theme === 'aurora' ? 0x62d9ff : 0xff9ec7)
   }
-
-  // Làm mới viền thẻ ảnh theo bảng màu chủ đề
-  photoCardTextures = TREE_CONFIG.photoUrls.map((url, idx) => {
-    const tex = createPhotoCardTexture(url, idx, theme)
-    disposableTextures.push(tex)
-    return tex
-  })
-  heartOrbitCards.forEach((card, idx) => {
-    card.mesh.material.map = photoCardTextures[idx % photoCardTextures.length]
-    card.mesh.material.needsUpdate = true
-  })
 
   rebuildTargetBuffers(theme)
   if (!introPlaying.value) {
@@ -1157,36 +1146,6 @@ function initScene() {
     })
   }
 
-  // 7. Vòng 7 thẻ ảnh bo góc viền hồng phát sáng xoay quanh Trái tim 3D trong pha 'heart'
-  heartOrbitGroup = new THREE.Group()
-  heartOrbitGroup.position.set(0, 2.95, 0)
-  heartOrbitGroup.rotation.z = 0.14
-  heartOrbitGroup.rotation.x = 0.12
-  heartOrbitGroup.visible = false
-  scene.add(heartOrbitGroup)
-
-  const orbitCardGeo = new THREE.PlaneGeometry(0.76, 0.76)
-  disposableGeometries.push(orbitCardGeo)
-  const orbitCount = Math.min(8, Math.max(6, photoCardTextures.length))
-  const orbitRadius = isMobileViewport ? 2.55 : 3.25
-  for (let i = 0; i < orbitCount; i++) {
-    const mat = new THREE.MeshBasicMaterial({
-      map: photoCardTextures[i % photoCardTextures.length],
-      transparent: true,
-      opacity: 0,
-      side: THREE.DoubleSide,
-      depthWrite: false,
-    })
-    disposableMaterials.push(mat)
-    const mesh = new THREE.Mesh(orbitCardGeo, mat)
-    const baseAngle = (i / orbitCount) * Math.PI * 2
-    mesh.position.set(Math.cos(baseAngle) * orbitRadius, Math.sin(baseAngle * 2) * 0.22, Math.sin(baseAngle) * orbitRadius)
-    mesh.userData.interactType = 'orbit-photo'
-    mesh.userData.photoIndex = i
-    heartOrbitGroup.add(mesh)
-    heartOrbitCards.push({ mesh, mat, baseAngle, radius: orbitRadius })
-  }
-
   // Bắt đầu chuỗi intro triệu hồi ngay khi mở trang
   replaySummoningIntro()
 
@@ -1211,9 +1170,6 @@ function getPointerHit(clientX, clientY) {
   const targets = []
   if (morphMode.value === 'tree' && hitConeMesh && treeExtrasGroup?.visible) {
     targets.push(hitConeMesh)
-  }
-  if (morphMode.value === 'heart' && heartOrbitGroup?.visible) {
-    heartOrbitCards.forEach((c) => targets.push(c.mesh))
   }
   if (!targets.length) return null
 
@@ -1576,26 +1532,6 @@ function animate(nowMs) {
     } else {
       morphMat.uniforms.uPulsePos.value = clickPulseTime * 1.25
       morphMat.uniforms.uPulseStrength.value = Math.sin(clickPulseTime * Math.PI) * 0.95
-    }
-  }
-
-  // 5. Cập nhật vòng 7 thẻ ảnh quay quanh Trái tim 3D
-  if (heartOrbitGroup) {
-    const showOrbit = morphMode.value === 'heart'
-    if (showOrbit) {
-      heartOrbitGroup.visible = true
-      heartOrbitGroup.rotation.y = elapsed * 0.34
-      heartOrbitCards.forEach((c) => {
-        c.mat.opacity = THREE.MathUtils.lerp(c.mat.opacity, 0.96, dt * 2.6)
-        c.mesh.lookAt(camera.position)
-      })
-    } else if (heartOrbitGroup.visible) {
-      let anyVisible = false
-      heartOrbitCards.forEach((c) => {
-        c.mat.opacity = Math.max(0, c.mat.opacity - dt * 3.5)
-        if (c.mat.opacity > 0.01) anyVisible = true
-      })
-      if (!anyVisible) heartOrbitGroup.visible = false
     }
   }
 
